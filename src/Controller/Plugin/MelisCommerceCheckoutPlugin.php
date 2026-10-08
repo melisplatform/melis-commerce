@@ -50,6 +50,7 @@ use Laminas\View\Model\ViewModel;
 class MelisCommerceCheckoutPlugin extends MelisTemplatingPlugin
 {
     use MelisCommercePluginLoginGuardTrait;
+    use MelisCommercePluginWidthTrait;
     public function __construct($updatesPluginConfig = array())
     {
         // the key of the configuration in the app.plugins.php
