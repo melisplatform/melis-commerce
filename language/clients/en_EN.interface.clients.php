@@ -258,8 +258,8 @@
 		'tr_meliscommerce_plugin_lost_password_sent_if_exists' => 'If an account exists for this e-mail address, an e-mail to reset the password has been sent to it.',
 		'tr_meliscommerce_client_email_not_available' => 'This email address is already used',
 		'tr_meliscommerce_client_pass_change_success' => 'Password has been successfully changed',
-		'tr_meliscommerce_client_pass_key_invalid' => '<bold>Error!</bold> Invalid password recovery key',
-		'tr_meliscommerce_client_pass_errors' => '<bold>Error!</bold> Error(s) occured',
+		'tr_meliscommerce_client_pass_key_invalid' => 'Error! Invalid password recovery key',
+		'tr_meliscommerce_client_pass_errors' => 'Error! Error(s) occured',
 		'tr_meliscommerce_client_common_error' => 'Something is wrong, please contact administrator for assistance',
 		
 		'tr_meliscommerce_client_Contact_address_title' => 'Address title',
