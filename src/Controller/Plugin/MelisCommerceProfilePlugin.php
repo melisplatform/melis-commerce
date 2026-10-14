@@ -53,6 +53,7 @@ use Laminas\View\Model\ViewModel;
 class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
 {
     public function __construct($updatesPluginConfig = array())
+    use MelisCommercePluginLoginGuardTrait;
     {
         // the key of the configuration in the app.plugins.php
         $this->configPluginKey = 'meliscommerce';
@@ -66,6 +67,11 @@ class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
      */
     public function front()
     {
+        // anonymous visitor on the front: login page redirect or "please login", never the empty forms (#0011157)
+        if ($guard = $this->anonymousGuard()) {
+            return $guard;
+        }
+
         $success = 0;
         $errors = array();
         $message = '';
@@ -449,6 +455,7 @@ class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
             }
         }
         
+        $configValues = array_merge($configValues, $this->loginPageLinkFromXml($xml));
         return $configValues;
     }
     
@@ -466,6 +473,8 @@ class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
             $xmlValueFormatted .= "\t\t" . '<template_path><![CDATA[' . $parameters['template_path'] . ']]></template_path>';
         }
         
+        $xmlValueFormatted .= $this->loginPageLinkToXml($parameters);
+
         // Something has been saved, let's generate an XML for DB
         if (!empty($xmlValueFormatted))
         {
