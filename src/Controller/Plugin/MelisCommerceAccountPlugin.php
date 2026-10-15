@@ -52,6 +52,7 @@ class MelisCommerceAccountPlugin extends MelisTemplatingPlugin
 {
     public function __construct($updatesPluginConfig = array())
     use MelisCommercePluginLoginGuardTrait;
+    use MelisCommercePluginLogoutTrait;
     {
         // the key of the configuration in the app.plugins.php
         $this->configPluginKey = 'meliscommerce';
@@ -65,6 +66,8 @@ class MelisCommerceAccountPlugin extends MelisTemplatingPlugin
      */
     public function front()
     {
+        $this->handleFrontLogout(); // "?m_logout=1" (Mantis #0011208)
+
         // anonymous visitor on the front: login page redirect or "please login", never the empty forms (#0011157)
         if ($guard = $this->anonymousGuard()) {
             return $guard;
@@ -137,6 +140,8 @@ class MelisCommerceAccountPlugin extends MelisTemplatingPlugin
             'orderHistory' => $clientOrderHistory,
             'contactAssociatedAccounts' => $contactAssociatedAccounts,
             'selectedAccountId' => $selectedAccountId,
+            'loggedInName' => $this->loggedInName(),
+            'logoutLink' => $this->logoutLink(), // Mantis #0011208
         );
         
         // return the variable array and let the view be created
