@@ -50,9 +50,9 @@ use Laminas\Stdlib\ArrayUtils;
  */
 class MelisCommerceAccountPlugin extends MelisTemplatingPlugin
 {
-    public function __construct($updatesPluginConfig = array())
     use MelisCommercePluginLoginGuardTrait;
     use MelisCommercePluginLogoutTrait;
+    public function __construct($updatesPluginConfig = array())
     {
         // the key of the configuration in the app.plugins.php
         $this->configPluginKey = 'meliscommerce';

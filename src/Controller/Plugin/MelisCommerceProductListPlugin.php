@@ -49,9 +49,9 @@ use Laminas\Stdlib\ArrayUtils;
  */
 class MelisCommerceProductListPlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginRouteTrait;
     public function __construct($updatesPluginConfig = array())
     {
-    use MelisCommercePluginRouteTrait;
         $this->configPluginKey = 'meliscommerce';
         $this->pluginXmlDbKey = 'MelisCommerceProductListPlugin';
         parent::__construct($updatesPluginConfig);

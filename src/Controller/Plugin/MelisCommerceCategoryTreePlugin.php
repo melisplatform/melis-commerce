@@ -48,9 +48,9 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceCategoryTreePlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginRouteTrait;
     public function __construct($updatesPluginConfig = array())
     {
-    use MelisCommercePluginRouteTrait;
         $this->configPluginKey = 'meliscommerce';
         $this->pluginXmlDbKey = 'MelisCommerceCategoryTreePlugin';
         parent::__construct($updatesPluginConfig);

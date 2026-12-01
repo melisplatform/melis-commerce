@@ -50,8 +50,8 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceRelatedProductsPlugin extends MelisTemplatingPlugin
 {
-    public function __construct($updatesPluginConfig = array())
     use MelisCommercePluginRouteTrait;
+    public function __construct($updatesPluginConfig = array())
     {
         $this->configPluginKey = 'meliscommerce';
         $this->pluginXmlDbKey = 'MelisCommerceRelatedProductsPlugin';

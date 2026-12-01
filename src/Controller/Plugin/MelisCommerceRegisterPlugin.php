@@ -51,8 +51,8 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceRegisterPlugin extends MelisTemplatingPlugin
 {
-    public function __construct($updatesPluginConfig = array())
     use MelisCommercePluginFormTrait;
+    public function __construct($updatesPluginConfig = array())
     {
         // the key of the configuration in the app.plugins.php
         $this->configPluginKey = 'meliscommerce';

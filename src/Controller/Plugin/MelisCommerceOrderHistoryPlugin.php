@@ -54,8 +54,8 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceOrderHistoryPlugin extends MelisTemplatingPlugin
 {
-    public function __construct($updatesPluginConfig = array())
     use MelisCommercePluginLoginGuardTrait;
+    public function __construct($updatesPluginConfig = array())
     {
         $this->configPluginKey = 'meliscommerce';
         $this->pluginXmlDbKey = 'MelisCommerceOrderHistoryPlugin';
