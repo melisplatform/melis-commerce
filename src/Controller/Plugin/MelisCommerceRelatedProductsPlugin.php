@@ -90,12 +90,20 @@ class MelisCommerceRelatedProductsPlugin extends MelisTemplatingPlugin
             $data[]= $productObj;
         }
 
+        // Page of the links when the item's SEO sets none (Mantis #0011156): the plugin's page link, else the
+        // product page the plugin is on (it shows the product of the URL or of its ProductShow plugin). Without
+        // a page link the links fell back to page 1, the home page (Mantis #0011596).
+        $productPageId = $this->commerceTargetPageId((string) ($this->pluginFrontConfig['m_product_page_link'] ?? ''));
+        if (!$productPageId && ($this->commerceRouteParam('productId') || $this->productShownOnPage())) {
+            $productPageId = (int) ($this->pluginFrontConfig['pageId'] ?? 0) ?: null;
+        }
+
         // Create an array with the variables that will be available in the view
         $viewVariables = array(
             'relatedProducts' => $data,
             'isInFront' => $this->isInFront(),
             'langId' => $langId,
-            'productPageId' => $this->commerceTargetPageId((string) ($this->pluginFrontConfig['m_product_page_link'] ?? '')), // page of the links when the item's SEO sets none (Mantis #0011156)
+            'productPageId' => $productPageId,
         );
         
         // return the variable array and let the view be created
