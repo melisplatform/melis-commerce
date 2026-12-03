@@ -20,6 +20,8 @@ use MelisCore\Controller\MelisAbstractActionController;
  */
 class MelisComReactApiContactController extends MelisAbstractActionController
 {
+    use MelisComReactApiClientLinkTrait;
+
     private const MELIS_KEY = 'meliscommerce_contact_list_page';
 
     /**
@@ -426,7 +428,15 @@ class MelisComReactApiContactController extends MelisAbstractActionController
 
         try {
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
+            // the only contact of an account named after its contact can't go: the account would have no name (Mantis #11173)
+            $named = $this->accountsOnlyNamedByContact($db, $id);
+            if ($named) {
+                $error = sprintf($this->getServiceManager()->get('translator')->translate('tr_meliscommerce_contact_last_contact_delete'), implode(', ', array_map(static fn ($aid) => '#' . $aid, array_keys($named))));
+                return $this->jsonResponse(['success' => false, 'error' => $error], 400);
+            }
             $db->query('DELETE FROM melis_ecom_client_person WHERE cper_id = ?', [$id]);
+            // its account links go with it, an account it was the default contact of gets another one (Mantis #11173)
+            $this->deleteContactLinks($db, $id);
             // like the legacy MelisComContactService::deleteContact: its e-mail rows went orphan and blocked the
             // address for any later contact (Profile save silently refused, Mantis #0011209)
             $db->query('DELETE FROM melis_ecom_client_person_emails WHERE cpmail_cper_id = ?', [$id]);
@@ -666,31 +676,14 @@ class MelisComReactApiContactController extends MelisAbstractActionController
         if ($deny = $this->denyUnlessAccess()) { return $deny; }
         try {
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
-            $this->unlinkClientPerson($db, (int) $this->params()->fromRoute('accountId', 0), $this->routeId());
+            $accountId = (int) $this->params()->fromRoute('accountId', 0);
+            // an account named after its contact keeps at least one (Mantis #11173)
+            if ($this->accountsOnlyNamedByContact($db, $this->routeId(), $accountId)) {
+                return $this->jsonResponse(['success' => false, 'error' => $this->getServiceManager()->get('translator')->translate('tr_meliscommerce_client_last_contact_unlink')], 400);
+            }
+            $this->unlinkClientPerson($db, $accountId, $this->routeId());
             return $this->jsonResponse(['success' => true, 'data' => null]);
         } catch (\Throwable $e) { return $this->errorResponse($e); }
-    }
-
-    /** Lie un contact à un compte dans LES DEUX tables symétriques (car + cpr), dédupliqué. */
-    private function linkClientPerson($db, int $clientId, int $contactId): void
-    {
-        if (!iterator_to_array($db->query('SELECT car_id FROM melis_ecom_client_account_rel WHERE car_client_id = ? AND car_client_person_id = ? LIMIT 1', [$clientId, $contactId]))) {
-            $db->query('INSERT INTO melis_ecom_client_account_rel (car_client_id, car_client_person_id, car_default_person) VALUES (?, ?, 0)', [$clientId, $contactId]);
-        }
-        if (!iterator_to_array($db->query('SELECT cpr_id FROM melis_ecom_client_person_rel WHERE cpr_client_id = ? AND cpr_client_person_id = ? LIMIT 1', [$clientId, $contactId]))) {
-            // Matches legacy's MelisComContactService::linkAccountContact(): if the contact has no
-            // OTHER account association yet, this new one becomes its default account.
-            $hasOther = (bool) iterator_to_array($db->query('SELECT cpr_id FROM melis_ecom_client_person_rel WHERE cpr_client_person_id = ? LIMIT 1', [$contactId]));
-            $isDefault = $hasOther ? 0 : 1;
-            $db->query('INSERT INTO melis_ecom_client_person_rel (cpr_client_id, cpr_client_person_id, cpr_default_client) VALUES (?, ?, ?)', [$clientId, $contactId, $isDefault]);
-        }
-    }
-
-    /** Délie un contact d'un compte dans les deux tables. */
-    private function unlinkClientPerson($db, int $clientId, int $contactId): void
-    {
-        $db->query('DELETE FROM melis_ecom_client_account_rel WHERE car_client_id = ? AND car_client_person_id = ?', [$clientId, $contactId]);
-        $db->query('DELETE FROM melis_ecom_client_person_rel WHERE cpr_client_id = ? AND cpr_client_person_id = ?', [$clientId, $contactId]);
     }
 
     // ─── Helpers ───────────────────────────────────────────────────────────────

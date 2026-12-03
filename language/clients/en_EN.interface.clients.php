@@ -495,4 +495,6 @@
         // keys used by the commerce logs, shown raw until now (Mantis #0011225)
         'tr_meliscommerce_client_file_save_success' => 'File added to the account',
         'tr_meliscommerce_client_file_delete_success' => 'File deleted from the account',
+        // an account named after its contact keeps at least one (Mantis #11173)
+        'tr_meliscommerce_client_last_contact_unlink' => 'This account takes its name from its contact and must keep at least one: link another contact before unlinking this one.',
 );
