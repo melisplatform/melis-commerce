@@ -152,4 +152,6 @@ return [
     'tr_meliscommerce_contact_delete_contact_message_failed' => 'Unable to delete contact',
 
     'tr_meliscommerce_contacts_delete_button' => 'Delete contact',
+    // the only contact of an account named after its contact (Mantis #11173)
+    'tr_meliscommerce_contact_last_contact_delete' => 'This contact is the only contact of accounts that take their name from it (%s): link another contact to them before deleting this one.',
 ];

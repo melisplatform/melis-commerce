@@ -486,4 +486,6 @@
 
         'tr_client_accounts_contact_lists_add_contact' => 'Create contact',
         'tr_meliscommerce_client_contact_list_add_contact_button' => 'Create contact',
+        // an account named after its contact keeps at least one (Mantis #11173)
+        'tr_meliscommerce_client_last_contact_unlink' => 'This account takes its name from its contact and must keep at least one: link another contact before unlinking this one.',
 );
