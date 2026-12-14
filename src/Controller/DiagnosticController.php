@@ -23,6 +23,27 @@ class DiagnosticController extends MelisAbstractActionController
 {
     private $odbAdapter;
 
+    /**
+     * Outil de diagnostic sans clé d'outil (MELIS_KEY) : réservé à l'admin plateforme.
+     */
+    public function onDispatch(\Laminas\Mvc\MvcEvent $e)
+    {
+        try {
+            $identity = $this->getServiceManager()->get('MelisCoreAuth')->getIdentity();
+        } catch (\Throwable $ex) {
+            $identity = null;
+        }
+        if (empty($identity) || empty($identity->usr_admin)) {
+            $response = $e->getResponse();
+            $response->setStatusCode(403);
+            $response->setContent('Forbidden');
+            $e->setResult($response);
+            return $response;
+        }
+
+        return parent::onDispatch($e);
+    }
+
     public function testCommerceMediaAction()
     {
         $request = $this->params()->fromRoute('payload', $this->params()->fromQuery('payload', null));
