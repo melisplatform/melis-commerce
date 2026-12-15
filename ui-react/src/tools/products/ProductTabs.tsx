@@ -238,14 +238,24 @@ export function readFileDataUrl(file: File): Promise<string> {
 const ynBtn = (on: boolean, color: string) => ({ padding: '6px 16px', borderRadius: 6, border: 0, cursor: 'pointer', fontSize: 14, fontWeight: 600, minWidth: 56, background: on ? color : 'transparent', color: on ? '#fff' : 'var(--color-foreground)' } as const)
 export function DuplicateModal({ title, intro, fieldLabel, fieldPlaceholder, t, onClose, onConfirm }: {
   title: string; intro: string; fieldLabel: string; fieldPlaceholder: string; t: TFn
-  onClose: () => void; onConfirm: (o: { duplicateImages: boolean; duplicateDocuments: boolean; putOnline: boolean; field: string }) => void
+  onClose: () => void; onConfirm: (o: { duplicateImages: boolean; duplicateDocuments: boolean; putOnline: boolean; field: string }) => Promise<void>
 }) {
   const [images, setImages] = useState(true)
   const [docs, setDocs] = useState(true)
   const [online, setOnline] = useState(false)
   const [field, setField] = useState('')
   const [err, setErr] = useState(false)
+  const [errMsg, setErrMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  // The field is optional (empty → the server picks a free "<original>-copy"); it used to silently block the
+  // dialog when empty. A server refusal (SKU/reference already used) keeps it open with the message
+  // (Mantis #0011183 #0011184).
+  async function confirm() {
+    setBusy(true); setErrMsg('')
+    try { await onConfirm({ duplicateImages: images, duplicateDocuments: docs, putOnline: online, field: field.trim() }) }
+    catch (e) { setErr(true); setErrMsg(e instanceof Error && e.message ? e.message : t('err_save')) }
+    finally { setBusy(false) }
+  }
   const YesNo = ({ v, set }: { v: boolean; set: (b: boolean) => void }) => (
     <div style={{ display: 'inline-flex', gap: 2, padding: 2, borderRadius: 8, border: '1px solid var(--color-border)' }}>
       <button style={ynBtn(v, '#16a34a')} onClick={() => set(true)}>{t('yes')}</button>
@@ -265,11 +275,12 @@ export function DuplicateModal({ title, intro, fieldLabel, fieldPlaceholder, t, 
           <div style={row}><span style={{ fontSize: 14, fontWeight: 500 }}>{t('dup_documents')}</span><YesNo v={docs} set={setDocs} /></div>
           <div style={row}><span style={{ fontSize: 14, fontWeight: 500 }}>{t('dup_online')}</span><YesNo v={online} set={setOnline} /></div>
           <label style={{ ...label, marginTop: 18, color: err ? '#dc2626' : undefined }}>{fieldLabel}</label>
-          <input style={{ ...inputCss, ...(err ? { borderColor: '#dc2626' } : {}) }} value={field} onChange={(e) => { setField(e.target.value); setErr(false) }} autoComplete="off" />
+          <input style={{ ...inputCss, ...(err ? { borderColor: '#dc2626' } : {}) }} value={field} placeholder={fieldPlaceholder} onChange={(e) => { setField(e.target.value); setErr(false); setErrMsg('') }} autoComplete="off" />
+          {errMsg && <p style={{ color: '#dc2626', fontSize: 13, margin: '6px 0 0' }}>{errMsg}</p>}
         </div>
         <div style={{ padding: '14px 20px', borderTop: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between' }}>
           <button style={btnGhost} onClick={onClose}>✕ {t('cancel')}</button>
-          <button style={btnPrimary} disabled={busy} onClick={() => { if (!field.trim()) { setErr(true); return } setBusy(true); onConfirm({ duplicateImages: images, duplicateDocuments: docs, putOnline: online, field: field.trim() }) }}>{busy ? '…' : t('var_duplicate')}</button>
+          <button style={btnPrimary} disabled={busy} onClick={confirm}>{busy ? '…' : t('var_duplicate')}</button>
         </div>
       </div>
     </div>
@@ -400,7 +411,8 @@ export function RecipientsSection({ productId, users, t, pendingRecipientIds = [
 }
 
 // ── Types médias en attente (nouveau produit non encore sauvegardé) ─────────────
-export interface PendingMedia { name: string; data: string; typeId?: number | null; countryId?: number }
+// fileName = the chosen file's real name: the server takes the extension from it, "Nom" is shown without it (Mantis #0011180)
+export interface PendingMedia { name: string; data: string; fileName?: string; typeId?: number | null; countryId?: number }
 
 // ── Modal ajout / édition d'un média (image ou fichier) ────────────────────────
 export function MediaModal({ kind, doc, pendingDoc, countries, t, onClose, onSaved, onAddPending, onUpdate, onUpdatePending }: {
@@ -411,7 +423,7 @@ export function MediaModal({ kind, doc, pendingDoc, countries, t, onClose, onSav
   countries: CountryOption[]; t: TFn
   onClose: () => void; onSaved?: () => void
   onAddPending?: (m: PendingMedia) => Promise<void> | void
-  onUpdate?: (docId: number, m: { name: string; typeId?: number | null; countryId?: number; data?: string }) => Promise<void>
+  onUpdate?: (docId: number, m: { name: string; typeId?: number | null; countryId?: number; data?: string; fileName?: string }) => Promise<void>
   onUpdatePending?: (m: PendingMedia) => void
 }) {
   const isEdit = !!doc
@@ -422,6 +434,7 @@ export function MediaModal({ kind, doc, pendingDoc, countries, t, onClose, onSav
   const [typeId, setTypeId] = useState<number | null>(doc?.typeId ?? pendingDoc?.typeId ?? null)
   const [countryId, setCountryId] = useState<number | null>(doc?.countryId ?? pendingDoc?.countryId ?? null)
   const [fileData, setFileData] = useState<string | null>(null)
+  const [fileName, setFileName] = useState<string | undefined>(pendingDoc?.fileName)
   const [preview, setPreview] = useState<string | null>(kind === 'image' ? (doc?.path ?? pendingDoc?.data ?? null) : null)
   const [saving, setSaving] = useState(false)
   const [showAddType, setShowAddType] = useState(false)
@@ -443,6 +456,7 @@ export function MediaModal({ kind, doc, pendingDoc, countries, t, onClose, onSav
     const file = e.target.files?.[0]; if (!file) return
     const data = await readFileDataUrl(file)
     setFileData(data)
+    setFileName(file.name)
     setName(file.name.replace(/\.[^.]+$/, ''))
     if (kind === 'image') setPreview(data)
   }
@@ -457,16 +471,16 @@ export function MediaModal({ kind, doc, pendingDoc, countries, t, onClose, onSav
     setSaving(true)
     try {
       if (isEdit && doc) {
-        if (onUpdate) await onUpdate(doc.id, { name, typeId, countryId: countryId ?? undefined, ...(fileData ? { data: fileData } : {}) })
+        if (onUpdate) await onUpdate(doc.id, { name, typeId, countryId: countryId ?? undefined, ...(fileData ? { data: fileData, fileName } : {}) })
         onSaved?.(); onClose()
       } else if (isEditPending && pendingDoc) {
-        onUpdatePending?.({ name: name || 'file', data: fileData ?? pendingDoc.data, typeId, countryId: countryId ?? undefined })
+        onUpdatePending?.({ name: name || 'file', data: fileData ?? pendingDoc.data, fileName, typeId, countryId: countryId ?? undefined })
         onClose()
       } else if (fileData) {
-        await onAddPending?.({ name: name || 'file', data: fileData, typeId, countryId: countryId ?? undefined })
+        await onAddPending?.({ name: name || 'file', data: fileData, fileName, typeId, countryId: countryId ?? undefined })
         onClose()
       }
-    } catch { /* */ } finally { setSaving(false) }
+    } catch (e) { notify('ko', t('title'), e instanceof Error ? e.message : 'Error') } finally { setSaving(false) } // was silent (#0011180)
   }
 
   async function doAddType() {
@@ -484,8 +498,9 @@ export function MediaModal({ kind, doc, pendingDoc, countries, t, onClose, onSav
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div style={{ background: 'var(--color-background,#fff)', borderRadius: 8, width: '100%', maxWidth: 480, boxShadow: '0 8px 32px rgba(0,0,0,.22)', overflow: 'hidden' }}>
-        <div style={{ background: '#35a8e0', color: '#fff', padding: '12px 20px', fontWeight: 600, fontSize: 15 }}>
-          {kind === 'image' ? t('modal_add_image') : t('modal_add_file')}
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', gap: 8, color: 'var(--color-primary)' }}>
+          {kind === 'image' ? <ImageIcon /> : <PaperclipIcon />}
+          <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>{kind === 'image' ? t('modal_add_image') : t('modal_add_file')}</h3>
         </div>
         <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <p style={{ margin: 0, fontSize: 13, color: 'var(--color-muted-foreground)' }}>
@@ -595,7 +610,9 @@ export function AddTextTypeModal({ excludeTypeIds, t, onClose, onAdd }: {
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div style={{ background: 'var(--color-background,#fff)', borderRadius: 8, width: '100%', maxWidth: 480, boxShadow: '0 8px 32px rgba(0,0,0,.22)', overflow: 'hidden' }}>
-        <div style={{ background: '#35a8e0', color: '#fff', padding: '12px 20px', fontWeight: 600, fontSize: 15 }}>{t('texttype_modal_title')}</div>
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', gap: 8, color: 'var(--color-primary)' }}>
+          <PlusIcon /><h3 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>{t('texttype_modal_title')}</h3>
+        </div>
         <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <p style={{ margin: 0, fontSize: 13, color: 'var(--color-muted-foreground)' }}>{t('texttype_modal_subtitle')}</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -997,7 +1014,7 @@ export function VariantsTab({ productId, t, onAdd, onEdit, can }: { productId: n
     defaultSort: 'main',
     defaultDir: 'desc',
   })
-  async function confirmDelete() { if (!toDelete || !productId) return; try { await deleteProductVariant(productId, toDelete.id); notify('ok', t('title'), t('deleted')); setToDelete(null); setTick((x) => x + 1) } catch { setToDelete(null) } }
+  async function confirmDelete() { if (!toDelete || !productId) return; try { await deleteProductVariant(productId, toDelete.id); notify('ok', t('title'), t('deleted')); setToDelete(null); setTick((x) => x + 1) } catch (e) { notify('ko', t('title'), e instanceof Error ? e.message : 'Error'); setToDelete(null) } }
   async function toggleStatus(v: ProductVariant) { if (!productId) return; try { await saveProductVariant(productId, { variantId: v.id, sku: v.sku, status: v.status !== 1, isMain: v.isMain === 1 }); setTick((x) => x + 1) } catch { /* */ } }
 
   const eCols = effectiveCols(cols, VARIANT_ESSENTIAL_COLS, narrow)
@@ -1117,7 +1134,7 @@ export function VariantsTab({ productId, t, onAdd, onEdit, can }: { productId: n
       {toDup && (
         <DuplicateModal t={t} title={t('dup_var_title')} intro={t('dup_var_intro')} fieldLabel={`${t('dup_sku')} (${toDup.sku})`} fieldPlaceholder={t('dup_sku_ph')}
           onClose={() => setToDup(null)}
-          onConfirm={async (o) => { try { await duplicateProductVariant(productId, toDup.id, { duplicateImages: o.duplicateImages, duplicateDocuments: o.duplicateDocuments, putOnline: o.putOnline, sku: o.field }); } catch { /* */ } setToDup(null); setTick((x) => x + 1) }} />
+          onConfirm={async (o) => { await duplicateProductVariant(productId, toDup.id, { duplicateImages: o.duplicateImages, duplicateDocuments: o.duplicateDocuments, putOnline: o.putOnline, sku: o.field }); setToDup(null); setTick((x) => x + 1) }} />
       )}
     </div>
   )

@@ -229,6 +229,8 @@ class MelisComReactApiAttributeController extends MelisAbstractActionController
                 'searchable' => (int) $a['attr_searchable'],
                 'translations' => $translations,
                 'valuesCount' => $valuesCount,
+                // BO language: the page title uses it, like the list (Mantis #0011179)
+                'boLangId' => (int) $this->langId(),
             ]]);
         } catch (\Throwable $e) { return $this->errorResponse($e); }
     }
@@ -257,6 +259,11 @@ class MelisComReactApiAttributeController extends MelisAbstractActionController
                 $existing = iterator_to_array($db->query('SELECT attr_type_id FROM melis_ecom_attribute WHERE attr_id = ? LIMIT 1', [$id]));
                 if (empty($existing)) { return $this->jsonResponse(['success' => false, 'error' => 'Attribute not found'], 404); }
                 $typeId = (int) ((array) $existing[0])['attr_type_id'];
+            }
+
+            // La référence identifie l'attribut (imports, intégrations) : unique (Mantis #0011178).
+            if (iterator_to_array($db->query('SELECT attr_id FROM melis_ecom_attribute WHERE attr_reference = ? AND attr_id <> ? LIMIT 1', [$reference, $id]))) {
+                return $this->jsonResponse(['success' => false, 'error' => 'Cette référence est déjà utilisée.'], 409);
             }
 
             $rawTranslations = is_array($b['translations'] ?? null) ? $b['translations'] : [];
@@ -395,6 +402,35 @@ class MelisComReactApiAttributeController extends MelisAbstractActionController
             $valId = (int) ($b['id'] ?? 0);
             $reference = trim((string) ($b['reference'] ?? ''));
             $translations = is_array($b['translations'] ?? null) ? $b['translations'] : [];
+
+            // Validated before anything is written: an empty value was created ("—" in every list), "abc" / ""
+            // became 0 and 2.7 / "1,5" were silently truncated (Mantis #0011177)
+            $filled = 0;
+            foreach ($translations as $i => $t) {
+                $value = $t['value'] ?? null;
+                if (is_string($value)) { $value = trim($value); }
+                if ($value === '' || $value === null || ($column === 'binary' && empty($value))) {
+                    $translations[$i]['value'] = null;
+                    continue;
+                }
+                if ($column === 'int') {
+                    if (filter_var($value, FILTER_VALIDATE_INT) === false) {
+                        return $this->jsonResponse(['success' => false, 'error' => 'La valeur doit être un nombre entier (« ' . $value . ' »).'], 400);
+                    }
+                } elseif ($column === 'float') {
+                    $normalized = is_string($value) ? str_replace(',', '.', $value) : $value;
+                    if (!is_numeric($normalized)) {
+                        return $this->jsonResponse(['success' => false, 'error' => 'La valeur doit être un nombre (« ' . $value . ' »).'], 400);
+                    }
+                    $translations[$i]['value'] = $normalized;
+                } elseif ($column === 'datetime' && strtotime((string) $value) === false) {
+                    return $this->jsonResponse(['success' => false, 'error' => 'La date n\'est pas valide (« ' . $value . ' »).'], 400);
+                }
+                $filled++;
+            }
+            if ($filled === 0) {
+                return $this->jsonResponse(['success' => false, 'error' => 'La valeur est obligatoire.'], 400);
+            }
 
             $attributeSvc = $this->getServiceManager()->get('MelisComAttributeService');
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');

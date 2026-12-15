@@ -49,12 +49,37 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceCheckoutAddressesPlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginWidthTrait;
     public function __construct($updatesPluginConfig = array())
     {
         // the key of the configuration in the app.plugins.php
         $this->configPluginKey = 'meliscommerce';
-        $this->pluginXmlDbKey = 'MelisCommerceCheckoutPlugin';
+        // its own tag (Mantis #0011153) — it used to be saved as <MelisCommerceCheckoutPlugin id="checkoutAddresses_…">,
+        // a copy-paste of the Checkout plugin's key
+        $this->pluginXmlDbKey = 'MelisCommerceCheckoutAddressesPlugin';
         parent::__construct($updatesPluginConfig);
+    }
+
+    /** The tag this plugin's settings were saved under before Mantis #0011153. */
+    private const LEGACY_XML_DB_KEY = 'MelisCommerceCheckoutPlugin';
+
+    /**
+     * Pages saved before the fix hold the settings under the legacy tag: when nothing is found under the
+     * plugin's own tag, read them from there (same id) so m_add_site_id etc. are not lost. The next save
+     * of the plugin writes the correct tag.
+     */
+    protected function getPluginValueFromDb()
+    {
+        parent::getPluginValueFromDb();
+        if (empty($this->pluginXmlDbValue)) {
+            $ownKey = $this->pluginXmlDbKey;
+            $this->pluginXmlDbKey = self::LEGACY_XML_DB_KEY;
+            try {
+                parent::getPluginValueFromDb();
+            } finally {
+                $this->pluginXmlDbKey = $ownKey;
+            }
+        }
     }
 
     /**
@@ -452,14 +477,18 @@ class MelisCommerceCheckoutAddressesPlugin extends MelisTemplatingPlugin
 
                         $addId  = null;
 
-                        if (!empty($val['address']['cadd_id']) && $val['address']['cadd_id'] != 'new_address' && $overrideData)
+                        $selectedId = (!empty($val['address']['cadd_id']) && $val['address']['cadd_id'] != 'new_address') ? (int) $val['address']['cadd_id'] : 0;
+                        if ($selectedId && $overrideData)
                         {
-                            $addId = $val['address']['cadd_id'];
+                            $addId = $selectedId;
                         }
+                        // Without m_add_override_data an existing address must not be modified, but a selected address
+                        // submitted unchanged was saved again as a NEW copy on every Next (Mantis #0011210) → reuse it.
+                        $reuseId = ($selectedId && !$overrideData) ? $this->unchangedPersonAddressId($clientSrv, $personId, $selectedId, $val['address']) : 0;
 
                         if ($key == 'delivery')
                         {
-                            $addId = $clientSrv->saveClientAddress($val['address'], $addId);
+                            $addId = $reuseId ?: $clientSrv->saveClientAddress($val['address'], $addId);
                             $deliveryAddId = $addId;
                         }
                         else
@@ -470,7 +499,7 @@ class MelisCommerceCheckoutAddressesPlugin extends MelisTemplatingPlugin
                             }
                             else
                             {
-                                $addId = $clientSrv->saveClientAddress($val['address'], $addId);
+                                $addId = $reuseId ?: $clientSrv->saveClientAddress($val['address'], $addId);
                             }
                         }
 
@@ -503,6 +532,29 @@ class MelisCommerceCheckoutAddressesPlugin extends MelisTemplatingPlugin
     /**
      * This function generates the form displayed when editing the parameters of the plugin
      */
+    /**
+     * The id of the person's stored address $addressId when the submitted fields equal it, else 0 (then a new address
+     * is saved, the stored one is never modified without m_add_override_data). Mantis #0011210.
+     */
+    private function unchangedPersonAddressId($clientSrv, $personId, int $addressId, array $submitted): int
+    {
+        $stored = $clientSrv->getClientPersonAddressByAddressId($personId, $addressId); // only the person's own addresses
+        if (empty($stored)) {
+            return 0;
+        }
+        $stored = (array) $stored;
+        $ignore = ['cadd_id', 'cadd_client_id', 'cadd_client_person', 'cadd_type', 'cadd_creation_date'];
+        foreach ($submitted as $col => $value) {
+            if (strpos($col, 'cadd_') !== 0 || in_array($col, $ignore, true) || !array_key_exists($col, $stored)) {
+                continue;
+            }
+            if (trim((string) $value) !== trim((string) $stored[$col])) {
+                return 0;
+            }
+        }
+        return $addressId;
+    }
+
     public function createOptionsForms()
     {
         // construct form

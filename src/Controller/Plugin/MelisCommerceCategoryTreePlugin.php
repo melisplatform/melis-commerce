@@ -48,6 +48,10 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceCategoryTreePlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginRouteTrait;
+    use MelisCommercePluginWidthTrait;
+    use MelisCommercePluginListParamsTrait;
+
     public function __construct($updatesPluginConfig = array())
     {
         $this->configPluginKey = 'meliscommerce';
@@ -89,6 +93,8 @@ class MelisCommerceCategoryTreePlugin extends MelisTemplatingPlugin
             'pluginId' => $data['id'],
             'categoryList' => $categoryList,
             'selectedCategories' => $selectedCategories,
+            'langId' => $langId, // category links in the tree (Mantis #0011156)
+            'categoryPageId' => $this->commerceTargetPageId((string) ($this->pluginFrontConfig['m_category_page_link'] ?? '')), // page of the links when the item's SEO sets none (Mantis #0011156)
         );
         
         // return the variable array and let the view be created
@@ -293,7 +299,7 @@ class MelisCommerceCategoryTreePlugin extends MelisTemplatingPlugin
                     $success = false;
                     $errors = array();
     
-                    $post = $request->getPost()->toArray();
+                    $post = $this->resolveListParams($request->getPost()->toArray(), ['m_box_category_tree_ids_selected'], ['m_box_root_category_tree_id']);
                     $form->setData($post);
 
                     if ($form->isValid())
@@ -384,6 +390,7 @@ class MelisCommerceCategoryTreePlugin extends MelisTemplatingPlugin
             }
         }
 
+        $configValues = array_merge($configValues, $this->commercePageLinkFromXml($xml ?? null, 'm_category_page_link'));
         return $configValues;
     }
     
@@ -393,6 +400,7 @@ class MelisCommerceCategoryTreePlugin extends MelisTemplatingPlugin
      */
     public function savePluginConfigToXml($parameters)
     {
+        $parameters = $this->resolveListParams($parameters, ['m_box_category_tree_ids_selected'], ['m_box_root_category_tree_id']);
         $xmlValueFormatted = '';
         // template_path is mendatory for all plugins
 
@@ -417,6 +425,8 @@ class MelisCommerceCategoryTreePlugin extends MelisTemplatingPlugin
             $xmlValueFormatted .= "\t\t" . '<m_box_include_root_category_tree><![CDATA[' . $parameters['m_box_include_root_category_tree'] . ']]></m_box_include_root_category_tree>';
         }
     
+        $xmlValueFormatted .= $this->commercePageLinkToXml($parameters, 'm_category_page_link');
+
         // Something has been saved, let's generate an XML for DB
         //if (!empty($xmlValueFormatted))
         //{

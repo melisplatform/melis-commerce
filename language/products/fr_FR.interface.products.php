@@ -97,6 +97,7 @@ return array(
     // Plugins
     'tr_meliscommerce_products_plugins_stock_left' => "L'élément sélectionné n'a que \"%s\" produits en stock",
     'tr_meliscommerce_products_plugins_no_stock' => "Le produit est indisponible",
+    'tr_meliscommerce_products_plugins_added_to_cart' => "Le produit a été ajouté à votre panier.",
     'tr_meliscommerce_products_plugins_cart_error' => "Une erreur est survenue, veuillez contacter l'administrateur",
 	'tr_meliscommerce_products_plugins_quantity_error' => 'La quantité doit être un nombre',
     
@@ -163,5 +164,7 @@ return array(
     'tr_meliscommerce_products_page_page_association_3' => 'Page associée 3',
     'tr_meliscommerce_products_page_page_association_tooltip' => 'Saisissez l\'identifiant de la page à associer ou sélectionnez la page depuis l\'arborescence. Pour une page externe saisissez l\'URL de la page.',
     'tr_meliscommerce_products_table_select' => 'Choisissez',
-    'tr_meliscommerce_products_text_filter' => 'Filtrer'
+    'tr_meliscommerce_products_text_filter' => 'Filtrer',
+    // keys used by the commerce logs, shown raw until now (Mantis #0011225)
+    'tr_meliscommerce_product_attr_remove_success' => 'Attribut retiré du produit',
 );

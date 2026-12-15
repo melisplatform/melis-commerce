@@ -219,7 +219,7 @@ function CouponList({ base }: { base: string }) {
 
   async function confirmDelete() {
     if (!toDelete) return
-    try { await deleteCoupon(toDelete.id); notify('ok', t('title'), t('deleted')); setToDelete(null); setTick((x) => x + 1) } catch { setToDelete(null) }
+    try { await deleteCoupon(toDelete.id); notify('ok', t('title'), t('deleted')); setToDelete(null); setTick((x) => x + 1) } catch (e) { notify('ko', t('title'), e instanceof Error ? e.message : 'Error'); setToDelete(null) }
   }
 
   // Réinitialiser les filtres : recherche + statut + tri par défaut (id desc), retour page 1, puis refetch.
@@ -488,12 +488,14 @@ function CouponForm({ id, base }: { id: string; base: string }) {
       }
       if (isEdit && couponId) {
         await saveCoupon({ ...payload, id: couponId })
+        listCache.invalidate()   // back on the list, the rows are fetched again (#0011607)
         await reconcileAssignments(couponId)
         loadAssignments(couponId)
         updateSubLabel(base, subTabPath, code.trim())
         notify('ok', t('title'), t('saved'))
       } else {
         const r = await saveCoupon(payload)
+        listCache.invalidate()
         await reconcileAssignments(r.id)
         notify('ok', t('title'), t('saved'))
         navigate(`${base}/${r.id}`)

@@ -50,6 +50,8 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceRelatedProductsPlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginRouteTrait;
+    use MelisCommercePluginWidthTrait;
     public function __construct($updatesPluginConfig = array())
     {
         $this->configPluginKey = 'meliscommerce';
@@ -69,15 +71,22 @@ class MelisCommerceRelatedProductsPlugin extends MelisTemplatingPlugin
         $langId = $container['melis-plugins-lang-id'];
 
         $data = $this->getFormData();
-        $productId = ($data['m_product_id']) ? $data['m_product_id'] : null;
+        // the product of the URL (/pid/N) first, then the one configured in the plugin (Mantis #0011156)
+        $productId = $this->commerceRouteParam('productId') ?: (($data['m_product_id']) ? $data['m_product_id'] : null);
         $productSvc = $this->getServiceManager()->get('MelisComProductService');
         $assocProducts = $productSvc->getAssocProducts($productId, $langId);
         $data = array();
-        
+
+        // Same price as ProductList / the cart (Mantis #0011160): getProductVariantPriceById returned the
+        // cheapest price row of any variant, any country, any client group.
+        $ecomAuthSrv = $this->getServiceManager()->get('MelisComAuthenticationService');
+        $clientGroupId = $ecomAuthSrv->hasIdentity() ? $ecomAuthSrv->getClientGroup() : 1;
+
         foreach($assocProducts as $productObj){
-            
-            // Retrieve display price, check MelisComProductService for available parameters
-            $productObj->display_price = $productSvc->getProductVariantPriceById($productObj->getId());
+
+            // display price = product price, else the lowest valid variant price (country general, client group)
+            $basic = $productSvc->getProductBasicDetails($productObj->getId(), null, $clientGroupId, $langId);
+            $productObj->display_price = $basic['prd_price_details'] ?? [];
             $data[]= $productObj;
         }
 
@@ -85,7 +94,8 @@ class MelisCommerceRelatedProductsPlugin extends MelisTemplatingPlugin
         $viewVariables = array(
             'relatedProducts' => $data,
             'isInFront' => $this->isInFront(),
-            'langId' => $langId
+            'langId' => $langId,
+            'productPageId' => $this->commerceTargetPageId((string) ($this->pluginFrontConfig['m_product_page_link'] ?? '')), // page of the links when the item's SEO sets none (Mantis #0011156)
         );
         
         // return the variable array and let the view be created
@@ -228,6 +238,7 @@ class MelisCommerceRelatedProductsPlugin extends MelisTemplatingPlugin
             }
         }
 
+        $configValues = array_merge($configValues, $this->commercePageLinkFromXml($xml ?? null, 'm_product_page_link'));
         return $configValues;
     }
 
@@ -249,6 +260,8 @@ class MelisCommerceRelatedProductsPlugin extends MelisTemplatingPlugin
         {
             $xmlValueFormatted .= "\t\t" . '<m_product_id><![CDATA[' . $parameters['m_product_id'] . ']]></m_product_id>';
         }
+
+        $xmlValueFormatted .= $this->commercePageLinkToXml($parameters, 'm_product_page_link');
 
         // Something has been saved, let's generate an XML for DB
         //if (!empty($xmlValueFormatted))

@@ -50,6 +50,8 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceOrderAddressPlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginLoginGuardTrait;
+    use MelisCommercePluginWidthTrait;
     public function __construct($updatesPluginConfig = array())
     {
         // the key of the configuration in the app.plugins.php
@@ -64,12 +66,18 @@ class MelisCommerceOrderAddressPlugin extends MelisTemplatingPlugin
      */
     public function front()
     {
+        // anonymous visitor: the login message, not empty blocks (Mantis #0011157)
+        if ($guard = $this->anonymousGuard()) {
+            return $guard;
+        }
+
         $clientId = null;
         $billing = array();
         $delivery = array();
         $addresses = array();
-        
-        $orderId = !empty($this->pluginFrontConfig['m_add_order_id'])? $this->pluginFrontConfig['m_add_order_id'] : null;
+
+        // only an order of the logged-in client (Mantis #0011216)
+        $orderId = $this->ownedOrderId($this->pluginFrontConfig['m_add_order_id'] ?? null);
         $container = new Container('melisplugins');
         $lang = $container['melis-plugins-lang-id'];
         
@@ -230,6 +238,7 @@ class MelisCommerceOrderAddressPlugin extends MelisTemplatingPlugin
             }
         }
         
+        $configValues = array_merge($configValues, $this->loginPageLinkFromXml($xml)); // Mantis #0011157
         return $configValues;
     }
     
@@ -247,13 +256,14 @@ class MelisCommerceOrderAddressPlugin extends MelisTemplatingPlugin
             $xmlValueFormatted .= "\t\t" . '<template_path><![CDATA[' . $parameters['template_path'] . ']]></template_path>';
         }
         
+        $xmlValueFormatted .= $this->loginPageLinkToXml($parameters); // Mantis #0011157
+
         // Something has been saved, let's generate an XML for DB
         if (!empty($xmlValueFormatted))
         {
             $xmlValueFormatted = "\t".'<'.$this->pluginXmlDbKey.' id="'.preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($parameters['melisPluginId'] ?? '')).'">'.$xmlValueFormatted."\t".'</'.$this->pluginXmlDbKey.'>'."\n";
         }
         
-        var_dump($xmlValueFormatted);
         
         return $xmlValueFormatted;
     }

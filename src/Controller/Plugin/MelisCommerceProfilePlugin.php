@@ -52,6 +52,8 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginLoginGuardTrait;
+    use MelisCommercePluginWidthTrait;
     public function __construct($updatesPluginConfig = array())
     {
         // the key of the configuration in the app.plugins.php
@@ -66,6 +68,11 @@ class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
      */
     public function front()
     {
+        // anonymous visitor on the front: login page redirect or "please login", never the empty forms (#0011157)
+        if ($guard = $this->anonymousGuard()) {
+            return $guard;
+        }
+
         $success = 0;
         $errors = array();
         $message = '';
@@ -211,6 +218,11 @@ class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
                     $personData['cper_client_id'] = 0;//$clientId;
 
                     $this->validateEmail($personData, $errors);
+                    if (!empty($errors)) {
+                        // this refusal was silent: no message, nothing saved (Mantis #0011209)
+                        $message = $translator->translate('tr_meliscommerce_client_pass_errors');
+                        $profile->setMessages(['cper_email' => array_diff_key($errors['cper_email'] ?? [], ['label' => 1])]);
+                    }
                     if(empty($errors)) {
                         //execute saving records with transactions
                         $adapter = $this->getServiceManager()->get('Laminas\Db\Adapter\Adapter');
@@ -300,7 +312,12 @@ class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
             // check if email is not used twice
             $personWithSameEmail = $clientSrv->getPersonsByEmail($personData['cper_email']);
             if(!empty($personWithSameEmail)) {
+                $personTable = $this->getServiceManager()->get('MelisEcomClientPersonTable');
                 foreach ($personWithSameEmail as $mail) {
+                    // rows left by a deleted contact made the address "used by another contact" forever (Mantis #0011209)
+                    if ($mail['cpmail_cper_id'] != $personData['cper_id'] && empty($personTable->getEntryById($mail['cpmail_cper_id'])->current())) {
+                        continue;
+                    }
                     if ($mail['cpmail_cper_id'] != $personData['cper_id']) {
                         $errors['cper_email'] = [
                             'label' => $translator->translate('tr_meliscommerce_client_Contact_email_address'),
@@ -313,7 +330,10 @@ class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
                         ];
                     }
                 }
-            }else{
+            }
+            // no row of this contact (none at all, or only rows of deleted contacts): a new one, as for a fresh
+            // address — an empty list reached saveContact() as an "emails" column → SQL error (#0011209)
+            if (empty($personEmail) && empty($errors['cper_email'])) {
                 $personEmail[0] = [
                     'cpmail_email' => $personData['cper_email']
                 ];
@@ -449,6 +469,7 @@ class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
             }
         }
         
+        $configValues = array_merge($configValues, $this->loginPageLinkFromXml($xml));
         return $configValues;
     }
     
@@ -466,6 +487,8 @@ class MelisCommerceProfilePlugin extends MelisTemplatingPlugin
             $xmlValueFormatted .= "\t\t" . '<template_path><![CDATA[' . $parameters['template_path'] . ']]></template_path>';
         }
         
+        $xmlValueFormatted .= $this->loginPageLinkToXml($parameters);
+
         // Something has been saved, let's generate an XML for DB
         if (!empty($xmlValueFormatted))
         {

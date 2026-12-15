@@ -151,6 +151,11 @@ class MelisComReactApiClientsGroupController extends MelisAbstractActionControll
 
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
 
+            // Deux groupes au même nom sont indiscernables (compte, filtre, remises catégorie) — Mantis #0011192
+            if (iterator_to_array($db->query('SELECT cgroup_id FROM melis_ecom_client_groups WHERE LOWER(TRIM(cgroup_name)) = LOWER(?) AND cgroup_id <> ? LIMIT 1', [$name, $id]))) {
+                return $this->jsonResponse(['success' => false, 'error' => 'Group name already exists'], 409);
+            }
+
             $data = [
                 'cgroup_name' => $name,
                 'cgroup_status' => (int) (!empty($b['status']) ? 1 : 0),
@@ -169,7 +174,7 @@ class MelisComReactApiClientsGroupController extends MelisAbstractActionControll
             ob_end_clean();
 
             $this->getEventManager()->trigger('meliscommerce_clients_group_flash_messenger', $this, [
-                'success' => true, 'textTitle' => 'Client Group', 'textMessage' => 'tr_meliscommerce_clients_group_save_success',
+                'success' => true, 'textTitle' => 'tr_meliscommerce_clients_group', 'textMessage' => 'tr_meliscommerce_clients_group_save_ok', // keys, translated by the Logs tool (Mantis #0011225)
                 'typeCode' => $id ? 'UPDATE_CLIENTS_GROUP' : 'ADD_CLIENTS_GROUP', 'itemId' => (int) $newId,
             ]);
 
@@ -192,7 +197,7 @@ class MelisComReactApiClientsGroupController extends MelisAbstractActionControll
             ob_end_clean();
 
             $this->getEventManager()->trigger('meliscommerce_clients_group_flash_messenger', $this, [
-                'success' => true, 'textTitle' => 'Client Group', 'textMessage' => 'tr_meliscommerce_clients_group_delete_ok',
+                'success' => true, 'textTitle' => 'tr_meliscommerce_clients_group', 'textMessage' => 'tr_meliscommerce_clients_group_delete_ok',
                 'typeCode' => 'DELETE_CLIENTS_GROUP', 'itemId' => $id,
             ]);
 

@@ -188,6 +188,9 @@
 		'tr_meliscommerce_client_Contact_input_too_long_15' => 'Value is too long, it should be less than 15 characters',
 		'tr_meliscommerce_client_Contact_input_too_long_10' => 'Value is too long, it should be less than 10 characters',
 		'tr_meliscommerce_client_Contact_invalid_email' => 'Invalid email address',
+		'tr_meliscommerce_client_Company_employee_nb_negative' => 'The number of employees must be 0 or more',
+		'tr_meliscommerce_client_Company_phone_invalid' => 'Invalid phone number (digits, spaces, + ( ) . / - only)',
+		'tr_meliscommerce_client_Company_website_invalid' => 'Invalid website address (e.g. https://www.example.com)',
 		'tr_meliscommerce_client_Contact_password_error_low' => 'Password should be greater than or equal to 8 characters',
 		'tr_meliscommerce_client_Contact_password_regex_not_match' => 'The password must contain at least a lowercase letter and a number',
 		'tr_meliscommerce_client_Contact_unable_to_add_address' => 'Unable to add contact address, please try again',
@@ -252,10 +255,11 @@
 		'tr_meliscommerce_client_add_new_address' => 'Add new address',
 		
 		'tr_meliscommerce_client_email_not_exist' => 'Email does not exist, please try another email address',
+		'tr_meliscommerce_plugin_lost_password_sent_if_exists' => 'If an account exists for this e-mail address, an e-mail to reset the password has been sent to it.',
 		'tr_meliscommerce_client_email_not_available' => 'This email address is already used',
 		'tr_meliscommerce_client_pass_change_success' => 'Password has been successfully changed',
-		'tr_meliscommerce_client_pass_key_invalid' => '<bold>Error!</bold> Invalid password recovery key',
-		'tr_meliscommerce_client_pass_errors' => '<bold>Error!</bold> Error(s) occured',
+		'tr_meliscommerce_client_pass_key_invalid' => 'Error! Invalid password recovery key',
+		'tr_meliscommerce_client_pass_errors' => 'Error! Error(s) occured',
 		'tr_meliscommerce_client_common_error' => 'Something is wrong, please contact administrator for assistance',
 		
 		'tr_meliscommerce_client_Contact_address_title' => 'Address title',
@@ -272,6 +276,8 @@
 		
 		// Plugin MelisCommerceLoginPlugin
 		'tr_meliscommerce_plugin_login' => 'Login',
+		'tr_meliscommerce_plugin_logout' => 'Log out',
+		'tr_meliscommerce_plugin_logged_in_as' => 'You are logged in as %s',
 		'tr_meliscommerce_plugin_login_description' => 'The login plugin displays the form for the user to log in',
 		'tr_meliscommerce_plugin_login_email' => 'Email Address',
 		'tr_meliscommerce_plugin_login_password' => 'Password',
@@ -488,4 +494,7 @@
         'tr_meliscommerce_client_contact_list_add_contact_button' => 'Create contact',
         // an account named after its contact keeps at least one (Mantis #11173)
         'tr_meliscommerce_client_last_contact_unlink' => 'This account takes its name from its contact and must keep at least one: link another contact before unlinking this one.',
+        // keys used by the commerce logs, shown raw until now (Mantis #0011225)
+        'tr_meliscommerce_client_file_save_success' => 'File added to the account',
+        'tr_meliscommerce_client_file_delete_success' => 'File deleted from the account',
 );

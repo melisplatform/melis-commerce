@@ -21,9 +21,16 @@ use MelisCore\Controller\MelisReactKeysetListTrait;
  */
 class MelisComReactApiOrderController extends MelisAbstractActionController
 {
+    use MelisComReactApiAccountNameTrait;
     use MelisReactKeysetListTrait;
 
     private const MELIS_KEY = 'meliscommerce_order_list_page';
+
+    /** « Société » of an order: company of the account, else its name as shown in « Comptes clients » (Mantis #0011199). */
+    private function orderCompanySql(string $alias = 'c'): string
+    {
+        return "COALESCE(NULLIF((SELECT oc_comp.ccomp_name FROM melis_ecom_client_company oc_comp WHERE oc_comp.ccomp_client_id = $alias.cli_id LIMIT 1), ''), " . $this->accountDisplayNameSql($alias) . ")";
+    }
 
     private function langId(): int
     {
@@ -73,6 +80,27 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
         return $this->getServiceManager()->get('MelisCoreAuth')->hasIdentity();
     }
 
+    // ─── GET /orders/basket-log?lines=50 — super-admins only ────────────────────
+    // Last entries of data/logs/commerce-order-basket.log: why order basket lines failed to be saved
+    // (DB error + the line's columns), see MelisComOrderService::logBasketFailure (Mantis #0011201).
+    public function basketLogAction(): HttpResponse
+    {
+        if ($deny = $this->denyUnlessAccess()) { return $deny; }
+        $identity = $this->getServiceManager()->get('MelisCoreAuth')->getIdentity();
+        if (empty($identity) || empty($identity->usr_admin)) {
+            return $this->jsonResponse(['success' => false, 'error' => 'Forbidden'], 403);
+        }
+        $file  = \MelisCommerce\Service\MelisComOrderService::basketLogFile();
+        $lines = max(1, min(500, (int) $this->params()->fromQuery('lines', 50)));
+        $rows  = is_file($file) ? array_slice(file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [], -$lines) : [];
+        return $this->ok([
+            'file' => 'data/logs/' . basename($file),
+            'exists' => is_file($file),
+            'writable' => is_file($file) ? is_writable($file) : is_writable(dirname($file)),
+            'entries' => array_map(static fn($l) => json_decode($l, true) ?? $l, array_reverse($rows)),
+        ]);
+    }
+
     private function denyUnlessAccess(): ?HttpResponse
     {
         if (!$this->isAuthenticated()) {
@@ -101,6 +129,10 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
 
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
 
+            // « Société » : company of the account, else its name as shown in « Comptes clients » (setting « Nom de compte »)
+            // — the stored cli_name was shown and searched whatever the setting (Mantis #0011199)
+            $companyExpr = $this->orderCompanySql('c');
+
             $where  = [];
             $params = [];
             if ($status !== null)    { $where[] = 'o.ord_status = ?';                            $params[] = $status; }
@@ -108,8 +140,8 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
             if ($dateEnd !== '')     { $where[] = 'DATE(o.ord_date_creation) <= ?';              $params[] = $dateEnd; }
             if ($search !== '') {
                 $like    = '%' . $search . '%';
-                $where[] = '(o.ord_reference LIKE ? OR p.cper_firstname LIKE ? OR p.cper_name LIKE ? OR c.cli_name LIKE ?)';
-                $params  = array_merge($params, [$like, $like, $like, $like]);
+                $where[] = "(o.ord_reference LIKE ? OR p.cper_firstname LIKE ? OR p.cper_name LIKE ? OR c.cli_name LIKE ? OR $companyExpr LIKE ?)";
+                $params  = array_merge($params, [$like, $like, $like, $like, $like]);
             }
 
             // $lang inliné en littéral (int validé) → aucun paramètre dans le SELECT/JOIN, compatible
@@ -126,7 +158,7 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
                 'status'    => "COALESCE(ostt.ostt_status_name,'')",
                 'firstname' => "COALESCE(p.cper_firstname,'')",
                 'name'      => "COALESCE(p.cper_name,'')",
-                'company'   => "COALESCE(c.cli_name,'')",
+                'company'   => $companyExpr,
                 'date'      => "COALESCE(o.ord_date_creation,'1000-01-01 00:00:00')",
             ];
 
@@ -135,7 +167,7 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
                 'from'         => 'melis_ecom_order o',
                 'joins'        => $joins,
                 'selectCols'   => "o.ord_id, o.ord_reference, o.ord_status, o.ord_client_id, o.ord_client_person_id, o.ord_date_creation,
-                                   c.cli_name AS company, p.cper_firstname, p.cper_name,
+                                   $companyExpr AS company, p.cper_firstname, p.cper_name,
                                    ostt.ostt_status_name AS status_name, osta.osta_color_code AS status_color,
                                    (SELECT COALESCE(SUM(obas_quantity), 0) FROM melis_ecom_order_basket WHERE obas_order_id = o.ord_id) AS product_count,
                                    (SELECT COALESCE(SUM(opay_price_total), 0) FROM melis_ecom_order_payment WHERE opay_order_id = o.ord_id) AS total_amount,
@@ -242,7 +274,7 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
             $lang = $this->langId();
 
             $orderRows = iterator_to_array($db->query(
-                "SELECT o.*, c.cli_name AS company, p.cper_firstname, p.cper_name,
+                "SELECT o.*, " . $this->orderCompanySql('c') . " AS company, p.cper_firstname, p.cper_name,
                         ostt.ostt_status_name AS status_name, osta.osta_color_code AS status_color
                  FROM melis_ecom_order o
                  LEFT JOIN melis_ecom_client c ON c.cli_id = o.ord_client_id
@@ -257,7 +289,7 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
 
             $basketRows = iterator_to_array($db->query(
                 "SELECT b.obas_id, b.obas_sku, b.obas_product_name, b.obas_category_name, b.obas_variant_id,
-                        b.obas_quantity, b.obas_price_net, b.obas_price_gross, b.obas_attributes,
+                        b.obas_quantity, b.obas_price_net, b.obas_price_gross, b.obas_attributes, b.obas_total_price,
                         cu.cur_symbol AS currency_symbol,
                         p.prd_id AS product_id
                  FROM melis_ecom_order_basket b
@@ -280,6 +312,8 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
                     'qty'        => (int) ($r['obas_quantity'] ?? 0),
                     'priceNet'   => (float) ($r['obas_price_net'] ?? 0),
                     'priceGross' => (float) ($r['obas_price_gross'] ?? 0),
+                    // Montant réel de la ligne (remises comprises), celui qui compose le prix de la commande (Mantis #0011200)
+                    'lineTotal'  => $r['obas_total_price'] !== null ? (float) $r['obas_total_price'] : null,
                     'attributes' => $r['obas_attributes'] ?? '',
                     'currency'   => $r['currency_symbol'] ?? '',
                 ];
@@ -639,6 +673,9 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
             if ($reference === '') return $this->jsonResponse(['success' => false, 'error' => 'Reference is required'], 400);
 
             $db       = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
+            if (iterator_to_array($db->query('SELECT ord_id FROM melis_ecom_order WHERE ord_reference = ? LIMIT 1', [$reference]))) { // Mantis #0011202
+                return $this->jsonResponse(['success' => false, 'error' => 'Cette référence est déjà utilisée par une autre commande.'], 409);
+            }
             $status   = (int) ($b['status'] ?? 1);
             $clientId = (int) ($b['clientId'] ?? 0);
             $now      = date('Y-m-d H:i:s');
@@ -680,6 +717,10 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
                 $params[] = (int) $b['status'];
             }
             if (isset($b['reference']) && trim($b['reference']) !== '') {
+                // Une référence déjà portée par une autre commande est refusée (Mantis #0011202)
+                if (iterator_to_array($db->query('SELECT ord_id FROM melis_ecom_order WHERE ord_reference = ? AND ord_id <> ? LIMIT 1', [trim($b['reference']), $id]))) {
+                    return $this->jsonResponse(['success' => false, 'error' => 'Cette référence est déjà utilisée par une autre commande.'], 409);
+                }
                 $fields[] = 'ord_reference = ?';
                 $params[] = trim($b['reference']);
             }
@@ -850,6 +891,40 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
         return $container['checkout'][self::WIZARD_SITE_ID] ?? [];
     }
 
+    /**
+     * First missing prerequisite to stand on wizard step $step, or null (Mantis #0011608: the API
+     * accepted an account with no contact, addresses/basket with no account or country, and any
+     * step index, so a reload resumed the wizard in an inconsistent state).
+     * Steps: 0 contact, 1 account, 2 products (country + basket), 3 addresses, 4 summary,
+     * 5 payment, 6 confirmation.
+     */
+    private function wizardStepError(array $state, int $step): ?string
+    {
+        $tr = $this->getServiceManager()->get('translator');
+        if ($step < 0 || $step > 6)                                       { return $tr->translate('tr_meliscommerce_react_checkout_bad_step'); }
+        if ($step >= 1 && empty($state['contactId']))                     { return $tr->translate('tr_meliscommerce_react_checkout_need_contact'); }
+        if ($step >= 2 && empty($state['clientId']))                      { return $tr->translate('tr_meliscommerce_react_checkout_need_account'); }
+        if ($step >= 3 && empty($state['countryId']))                     { return $tr->translate('tr_meliscommerce_react_checkout_need_country'); }
+        if ($step >= 3 && !$this->basketItems())                          { return $tr->translate('tr_meliscommerce_react_checkout_need_basket'); }
+        if ($step >= 4 && (empty($state['billingId']) || empty($state['deliveryId']))) { return $tr->translate('tr_meliscommerce_react_checkout_need_addresses'); }
+        if ($step >= 6 && empty($state['orderId']))                       { return $tr->translate('tr_meliscommerce_react_checkout_need_order'); }
+        return null;
+    }
+
+    /** Basket lines need a contact, its account and a country: prices and stock depend on the country. */
+    private function wizardBasketError(array $state): ?string
+    {
+        if ($err = $this->wizardStepError($state, 2)) { return $err; }
+        return empty($state['countryId'])
+            ? (string) $this->getServiceManager()->get('translator')->translate('tr_meliscommerce_react_checkout_need_country')
+            : null;
+    }
+
+    private function wizardRefused(string $message): HttpResponse
+    {
+        return $this->jsonResponse(['success' => false, 'error' => $message], 409);
+    }
+
     // Same 'tr_' + code convention MelisCommerceCheckoutCouponListener already uses for the
     // legacy flow's coupon errors — reuses the existing language/coupons/*.forms.coupons.php
     // strings instead of showing the raw error code in the UI (Mantis 0010750 follow-up).
@@ -921,6 +996,7 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
 
             $container = $this->checkoutContainer();
             $s = $container['checkout'][self::WIZARD_SITE_ID] ?? [];
+            if ($err = $this->wizardStepError($s, $step)) { return $this->wizardRefused($err); }
             $s['step'] = $step;
             $container['checkout'][self::WIZARD_SITE_ID] = $s;
 
@@ -970,6 +1046,15 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
 
             $container = $this->checkoutContainer();
             $state = $container['checkout'][self::WIZARD_SITE_ID] ?? [];
+            // Another contact: the account, country, basket and addresses chosen for the previous
+            // one no longer apply (Mantis #0011608).
+            if (!empty($state['contactId']) && (int) $state['contactId'] !== $contactId) {
+                if (!empty($state['clientId'])) {
+                    $this->getServiceManager()->get('MelisComBasketService')->emptyBasket((int) $state['clientId']);
+                }
+                unset($state['clientId'], $state['countryId'], $state['billingId'], $state['deliveryId']);
+                $state['step'] = 1;
+            }
             $state['contactId'] = $contactId;
             $container['checkout'][self::WIZARD_SITE_ID] = $state;
             return $this->ok(['contactId' => $contactId]);
@@ -987,6 +1072,20 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
 
             $container = $this->checkoutContainer();
             $state = $container['checkout'][self::WIZARD_SITE_ID] ?? [];
+            // an account of the selected contact only (Mantis #0011608)
+            if ($err = $this->wizardStepError($state, 1)) { return $this->wizardRefused($err); }
+            $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
+            $linked = iterator_to_array($db->query(
+                'SELECT 1 FROM melis_ecom_client_account_rel WHERE car_client_id = ? AND car_client_person_id = ?
+                 UNION SELECT 1 FROM melis_ecom_client_person_rel WHERE cpr_client_id = ? AND cpr_client_person_id = ? LIMIT 1',
+                [$clientId, (int) $state['contactId'], $clientId, (int) $state['contactId']]
+            ));
+            if (!$linked) {
+                return $this->wizardRefused((string) $this->getServiceManager()->get('translator')->translate('tr_meliscommerce_react_checkout_account_not_linked'));
+            }
+            if (!empty($state['clientId']) && (int) $state['clientId'] !== $clientId) {
+                unset($state['billingId'], $state['deliveryId']); // addresses of the previous account
+            }
             $state['clientId'] = $clientId;
             $state['deliveryMethod'] = $state['deliveryMethod'] ?? 'delivery';
             $container['checkout'][self::WIZARD_SITE_ID] = $state;
@@ -1010,6 +1109,7 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
 
             $container = $this->checkoutContainer();
             $state = $container['checkout'][self::WIZARD_SITE_ID] ?? [];
+            if ($err = $this->wizardStepError($state, 2)) { return $this->wizardRefused($err); } // Mantis #0011608
             $state['countryId'] = $countryId;
             $container['checkout'][self::WIZARD_SITE_ID] = $state;
 
@@ -1361,7 +1461,7 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
         try {
             $state    = $this->checkoutState();
             $clientId = (int) ($state['clientId'] ?? 0);
-            if (!$clientId) return $this->jsonResponse(['success' => false, 'error' => 'No account selected'], 400);
+            if ($err = $this->wizardBasketError($state)) { return $this->wizardRefused($err); } // Mantis #0011608
 
             $b         = json_decode((string) $this->getRequest()->getContent(), true) ?? [];
             $variantId = (int) ($b['variantId'] ?? 0);
@@ -1385,7 +1485,7 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
         try {
             $state    = $this->checkoutState();
             $clientId = (int) ($state['clientId'] ?? 0);
-            if (!$clientId) return $this->jsonResponse(['success' => false, 'error' => 'No account selected'], 400);
+            if ($err = $this->wizardBasketError($state)) { return $this->wizardRefused($err); } // Mantis #0011608
 
             $b         = json_decode((string) $this->getRequest()->getContent(), true) ?? [];
             $variantId = (int) ($b['variantId'] ?? 0);
@@ -1408,7 +1508,7 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
         try {
             $state    = $this->checkoutState();
             $clientId = (int) ($state['clientId'] ?? 0);
-            if (!$clientId) return $this->jsonResponse(['success' => false, 'error' => 'No account selected'], 400);
+            if ($err = $this->wizardBasketError($state)) { return $this->wizardRefused($err); } // Mantis #0011608
 
             $b         = json_decode((string) $this->getRequest()->getContent(), true) ?? [];
             $variantId = (int) ($b['variantId'] ?? 0);
@@ -1437,7 +1537,8 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
         try {
             $state    = $this->checkoutState();
             $clientId = (int) ($state['clientId'] ?? 0);
-            if (!$clientId) return $this->jsonResponse(['success' => false, 'error' => 'No account selected'], 400);
+            // addresses come after the basket: contact, account, country and at least one line (Mantis #0011608)
+            if ($err = $this->wizardStepError($state, 3)) { return $this->wizardRefused($err); }
 
             $b          = json_decode((string) $this->getRequest()->getContent(), true) ?? [];
             $billingId  = (int) ($b['billingId'] ?? 0);
@@ -1599,10 +1700,21 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
         try {
             $state    = $this->checkoutState();
             $clientId = (int) ($state['clientId'] ?? 0);
-            if (!$clientId) return $this->jsonResponse(['success' => false, 'error' => 'No account selected'], 400);
+            // every previous step must be done: contact, account, country, basket, addresses (Mantis #0011608)
+            if ($err = $this->wizardStepError($state, 5)) { return $this->wizardRefused($err); }
 
             $svc    = $this->checkoutSvc();
-            $result = $svc->checkoutStep1_prePayment($clientId);
+            // The order lines (product / category / attribute texts) are written in the "front plugin" language
+            // of the session, which the BO never sets: a French BO saved them in English (Mantis #0011201).
+            // Use the BO language for this call only, then give the front its value back.
+            $pluginLang = new \Laminas\Session\Container('melisplugins');
+            $frontLangId = $pluginLang['melis-plugins-lang-id'] ?? null;
+            $pluginLang['melis-plugins-lang-id'] = $this->langId();
+            try {
+                $result = $svc->checkoutStep1_prePayment($clientId);
+            } finally {
+                $pluginLang['melis-plugins-lang-id'] = $frontLangId;
+            }
 
             if (empty($result['success'])) {
                 // Business-rule failure (stock/price/address issue) — 200 + success:false INSIDE
@@ -1613,6 +1725,23 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
 
             $orderId = (int) $result['orderId'];
             $db      = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
+            $basketSvc = $this->getServiceManager()->get('MelisComBasketService');
+
+            // A basket line that fails to insert (MelisComOrderService::saveOrderBasket only error_logs it) left an
+            // order with no lines → 0 € payment, while the stock was still deducted and the customer's basket
+            // emptied (Mantis #0011201). Every line must be persisted, else undo the order and keep the basket.
+            $expected  = count($basketSvc->getBasket($clientId) ?: []);
+            $persisted = (int) ((array) (iterator_to_array($db->query('SELECT COUNT(*) AS n FROM melis_ecom_order_basket WHERE obas_order_id = ?', [$orderId]))[0] ?? []))['n'];
+            if ($expected === 0 || $persisted < $expected) {
+                foreach (['melis_ecom_order_basket' => 'obas_order_id', 'melis_ecom_coupon_order' => 'cord_order_id',
+                          'melis_ecom_order_address' => 'oadd_order_id', 'melis_ecom_order' => 'ord_id'] as $table => $col) {
+                    $db->query("DELETE FROM $table WHERE $col = ?", [$orderId]);
+                }
+                error_log("MelisComReactApiOrderController::checkoutConfirm - order $orderId undone: $persisted/$expected basket lines persisted (see saveOrderBasket errors above)");
+                return $this->ok(['success' => false, 'errors' => ['basket' => [
+                    'persist' => "Les lignes du panier n'ont pas pu être enregistrées : la commande n'a pas été créée (le panier, le stock et les coupons sont inchangés).",
+                ]]]);
+            }
 
             // Total cost of the just-created order (basket + shipment), same computation legacy's
             // own checkoutStep2_postPayment uses to sanity-check price-paid vs. total — here there's
@@ -1646,7 +1775,6 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
             $countryId  = (int) ($state['countryId'] ?? -1);
             $variantSvc = $this->getServiceManager()->get('MelisComVariantService');
             $stockTable = $this->getServiceManager()->get('MelisEcomVariantStockTable');
-            $basketSvc  = $this->getServiceManager()->get('MelisComBasketService');
             $basket     = $basketSvc->getBasket($clientId);
             if ($basket) {
                 foreach ($basket as $line) {
@@ -1659,10 +1787,20 @@ class MelisComReactApiOrderController extends MelisAbstractActionController
                 }
             }
 
-            // Note: legacy's own coupon-order "mark as used" step reads melis_ecom_coupon_order rows
-            // for this order — nothing in checkoutStep1_prePayment ever inserts one (confirmed by
-            // reading the full checkout flow), so there is nothing to mark here either; V1 scope
-            // limits coupons to validation only (see checkoutCouponAction).
+            // Mark the order's coupons as used, as checkoutStep2_postPayment does: the step-1 save_success listener
+            // (MelisCommerceCheckoutCouponListener) inserts the melis_ecom_coupon_order rows, but the use counter was
+            // never incremented here → a 1-use coupon stayed usable forever (Mantis #0011201).
+            $couponOrderTable = $this->getServiceManager()->get('MelisEcomCouponOrderTable');
+            $couponSrv        = $this->getServiceManager()->get('MelisComCouponService');
+            foreach ($couponOrderTable->getEntryByField('cord_order_id', $orderId) as $orderCoupon) {
+                $couponEntity = $couponSrv->getCouponById($orderCoupon->cord_coupon_id);
+                if (!$couponEntity || !$couponEntity->getId()) {
+                    continue;
+                }
+                $used = (int) $couponEntity->getCoupon()->coup_current_use_number + (int) $orderCoupon->cord_quantity_used;
+                $couponSrv->saveCoupon(['coup_current_use_number' => $used], $couponEntity->getId());
+                $couponOrderTable->save(['cord_status' => 1], $orderCoupon->cord_id);
+            }
 
             $basketSvc->emptyBasket($clientId);
 
