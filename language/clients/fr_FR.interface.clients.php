@@ -490,6 +490,8 @@
 
         'tr_client_accounts_contact_lists_add_contact' => 'Créer un contact',
         'tr_meliscommerce_client_contact_list_add_contact_button' => 'Créer un contact',
+        // an account named after its contact keeps at least one (Mantis #11173)
+        'tr_meliscommerce_client_last_contact_unlink' => 'Ce compte porte le nom de son contact et doit en garder au moins un : liez un autre contact avant de délier celui-ci.',
         // keys used by the commerce logs, shown raw until now (Mantis #0011225)
         'tr_meliscommerce_client_file_save_success' => 'Fichier ajouté au compte',
         'tr_meliscommerce_client_file_delete_success' => 'Fichier supprimé du compte',

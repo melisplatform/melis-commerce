@@ -19,6 +19,8 @@ use MelisCore\Controller\MelisAbstractActionController;
  */
 class MelisComReactApiAccountController extends MelisAbstractActionController
 {
+    use MelisComReactApiClientLinkTrait;
+
     private const MELIS_KEY = 'meliscommerce_clients_list_page';
 
     /**
@@ -945,8 +947,13 @@ class MelisComReactApiAccountController extends MelisAbstractActionController
         if ($deny = $this->denyUnlessAccess()) { return $deny; }
         try {
             $accountId = $this->routeId();
+            $contactId = (int) $this->params()->fromRoute('contactId', 0);
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
-            $this->unlinkClientPerson($db, $accountId, (int) $this->params()->fromRoute('contactId', 0));
+            // an account named after its contact keeps at least one (Mantis #11173)
+            if ($this->accountsOnlyNamedByContact($db, $contactId, $accountId)) {
+                return $this->jsonResponse(['success' => false, 'error' => $this->getServiceManager()->get('translator')->translate('tr_meliscommerce_client_last_contact_unlink')], 400);
+            }
+            $this->unlinkClientPerson($db, $accountId, $contactId);
 
             $this->getEventManager()->trigger('meliscommerce_clients_delete_end', $this, [
                 'success' => true, 'textTitle' => 'Account', 'textMessage' => 'tr_meliscommerce_client_unlink_contact_success',
@@ -1103,27 +1110,6 @@ class MelisComReactApiAccountController extends MelisAbstractActionController
             $data = mb_convert_encoding($data, 'UTF-8', 'ISO-8859-1');
         }
         return $data === false ? '' : $data;
-    }
-
-    /** Lie un contact à un compte dans LES DEUX tables symétriques (car + cpr), dédupliqué. */
-    private function linkClientPerson($db, int $clientId, int $contactId): void
-    {
-        if (!iterator_to_array($db->query('SELECT car_id FROM melis_ecom_client_account_rel WHERE car_client_id = ? AND car_client_person_id = ? LIMIT 1', [$clientId, $contactId]))) {
-            // Premier contact associé à ce compte → devient automatiquement son contact par défaut,
-            // cf. MelisComClientService::linkAccountContact() (legacy).
-            $isFirst = !iterator_to_array($db->query('SELECT car_id FROM melis_ecom_client_account_rel WHERE car_client_id = ? LIMIT 1', [$clientId]));
-            $db->query('INSERT INTO melis_ecom_client_account_rel (car_client_id, car_client_person_id, car_default_person) VALUES (?, ?, ?)', [$clientId, $contactId, $isFirst ? 1 : 0]);
-        }
-        if (!iterator_to_array($db->query('SELECT cpr_id FROM melis_ecom_client_person_rel WHERE cpr_client_id = ? AND cpr_client_person_id = ? LIMIT 1', [$clientId, $contactId]))) {
-            $db->query('INSERT INTO melis_ecom_client_person_rel (cpr_client_id, cpr_client_person_id, cpr_default_client) VALUES (?, ?, 0)', [$clientId, $contactId]);
-        }
-    }
-
-    /** Délie un contact d'un compte dans les deux tables. */
-    private function unlinkClientPerson($db, int $clientId, int $contactId): void
-    {
-        $db->query('DELETE FROM melis_ecom_client_account_rel WHERE car_client_id = ? AND car_client_person_id = ?', [$clientId, $contactId]);
-        $db->query('DELETE FROM melis_ecom_client_person_rel WHERE cpr_client_id = ? AND cpr_client_person_id = ?', [$clientId, $contactId]);
     }
 
     // ─── Helpers (copiés de MelisReactApiUserController) ───────────────────────
