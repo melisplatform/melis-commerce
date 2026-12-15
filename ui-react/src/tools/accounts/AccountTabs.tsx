@@ -171,7 +171,7 @@ export function ContactsTab({ accountId, pending, onPendingChange, t, can }: {
       setToUnlink(null)
       return
     }
-    try { await unlinkAccountContact(accountId, toUnlink.id); setToUnlink(null); setTick((x) => x + 1) } catch { setToUnlink(null) }
+    try { await unlinkAccountContact(accountId, toUnlink.id); setToUnlink(null); setTick((x) => x + 1) } catch (e) { notify('ko', t('title'), e instanceof Error ? e.message : 'Error'); setToUnlink(null) } // e.g. the last contact of an account named after it (Mantis #11173)
   }
   return (
     <div>

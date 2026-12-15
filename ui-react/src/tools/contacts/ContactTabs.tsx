@@ -9,6 +9,7 @@ import { useKeysetList } from '../../shared/use-keyset-list'
 import { StatusBadge } from '../../shared/widgets'
 import { LinkHeader } from '../../shared/LinkHeader'
 import { ConfirmModal } from '../../shared/ConfirmModal'
+import { notify } from '../../shared/notify'
 import { AddressEditor } from '../../shared/AddressEditor'
 import { iconBtn, card, btnGhost, th, td } from '../../shared/styles'
 import { TrashIcon, PencilIcon, StarIcon, CheckIcon, UserPlusIcon, RefreshIcon, SortIcon, Spinner } from '../../shared/icons'
@@ -58,7 +59,7 @@ export function AssociationTab({ contactId, t, can }: { contactId: number; t: T;
   const setDefault = async (id: number) => { try { await setContactAssociationDefault(contactId, id); setTick((x) => x + 1) } catch { /* */ } }
   async function confirmUnlink() {
     if (!toUnlink) return
-    try { await unlinkContactAssociation(contactId, toUnlink.id); setToUnlink(null); setTick((x) => x + 1) } catch { setToUnlink(null) }
+    try { await unlinkContactAssociation(contactId, toUnlink.id); setToUnlink(null); setTick((x) => x + 1) } catch (e) { notify('ko', t('title'), e instanceof Error ? e.message : 'Error'); setToUnlink(null) } // e.g. the last contact of an account named after it (Mantis #11173)
   }
 
   const COLS: { id: ContactAssocSortKey; label: string; render: (r: ContactAssociation) => ReactNode; width?: number; center?: boolean }[] = [
