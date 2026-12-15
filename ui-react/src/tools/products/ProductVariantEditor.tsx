@@ -336,7 +336,7 @@ function VarImages({ productId, variantId, t, countries }: { productId: number; 
     if (variantId == null || pendingImages.length === 0) return
     let cancelled = false
     ;(async () => {
-      for (const m of pendingImages) { try { await uploadVariantMedia(productId, variantId, { ...m, kind: 'image' }) } catch { /* */ } }
+      for (const m of pendingImages) { try { await uploadVariantMedia(productId, variantId, { ...m, kind: 'image' }) } catch (e) { notify('ko', t('title'), e instanceof Error ? e.message : 'Error') } } // was silent (#0011180)
       if (!cancelled) { setPendingImages([]); setTick((x) => x + 1) }
     })()
     return () => { cancelled = true }
@@ -393,7 +393,7 @@ function VarImages({ productId, variantId, t, countries }: { productId: number; 
           onSaved={() => setTick(x => x + 1)}
           onUpdate={variantId != null ? async (docId, m) => { await updateVariantMedia(productId, variantId, docId, m) } : undefined}
           onAddPending={async (m) => {
-            if (variantId != null) { try { await uploadVariantMedia(productId, variantId, { ...m, kind: 'image' }) } catch { /* */ } setTick((x) => x + 1); return }
+            if (variantId != null) { await uploadVariantMedia(productId, variantId, { ...m, kind: 'image' }); setTick((x) => x + 1); return } // a failure is reported by the modal (#0011180)
             setPendingImages((p) => [...p, m])
           }}
           onUpdatePending={(m) => { if (modal.pendingIdx !== undefined) setPendingImages((p) => p.map((x, i) => i === modal.pendingIdx ? m : x)) }} />
@@ -413,12 +413,14 @@ function VarAttributes({ productId, variantId, t, onNeedVid }: { productId: numb
   const [groups, setGroups] = useState<VariantAttrGroup[]>([])
   const [tick, setTick] = useState(0)
   const [saving, setSaving] = useState<number | null>(null)
-  useEffect(() => { if (variantId == null) return; fetchVariantAttributes(productId, variantId).then((r) => setGroups(r.attributes)).catch(() => null) }, [productId, variantId, tick])
+  // A new variant (no id yet) gets the product's attributes too (variantId 0); the first pick creates the
+  // variant through onNeedVid (Mantis #0011184).
+  useEffect(() => { fetchVariantAttributes(productId, variantId ?? 0).then((r) => setGroups(r.attributes)).catch(() => null) }, [productId, variantId, tick])
   async function pick(attributeId: number, valueId: number) {
     const id = variantId ?? await onNeedVid?.(); if (!id) return
     setSaving(attributeId)
     try { await saveVariantAttribute(productId, id, attributeId, valueId); setTick((x) => x + 1) }
-    catch { /* */ } finally { setSaving(null) }
+    catch (e) { notify('ko', t('title'), e instanceof Error ? e.message : t('err_save')) } finally { setSaving(null) }
   }
   return (
     <section>

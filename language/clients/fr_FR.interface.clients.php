@@ -188,6 +188,9 @@
 		'tr_meliscommerce_client_Contact_input_too_long_15' => 'Valeur trop longue, elle doit être de moins de 15 caractères',
 		'tr_meliscommerce_client_Contact_input_too_long_10' => 'Valeur trop longue, elle doit être de moins de 10 caractères',
 		'tr_meliscommerce_client_Contact_invalid_email' => 'Adresse email invalide',
+		'tr_meliscommerce_client_Company_employee_nb_negative' => 'L\'effectif doit être supérieur ou égal à 0',
+		'tr_meliscommerce_client_Company_phone_invalid' => 'Numéro de téléphone invalide (chiffres, espaces, + ( ) . / - uniquement)',
+		'tr_meliscommerce_client_Company_website_invalid' => 'Adresse de site web invalide (ex. https://www.example.com)',
 		'tr_meliscommerce_client_Contact_password_error_low' => 'Le mot de passe doit être d\'au moins 8 caractères',
 		'tr_meliscommerce_client_Contact_password_regex_not_match' => 'Le mot de passe doit contenir au moins une lettre minuscule et un chiffre',
 		'tr_meliscommerce_client_Contact_email_address_exist' => 'Cet email est déjà utilisé, merci de vous connecter pour vous servir de ce compte',
@@ -250,10 +253,11 @@
 		'tr_meliscommerce_client_add_new_address' => 'Ajouter une nouvelle adresse',
 			
 		'tr_meliscommerce_client_email_not_exist' => 'L\'email n\'existe pas, veuillez saisir une adresse email valide',
+		'tr_meliscommerce_plugin_lost_password_sent_if_exists' => 'Si un compte existe pour cette adresse e-mail, un e-mail de réinitialisation du mot de passe lui a été envoyé.',
 		'tr_meliscommerce_client_email_not_available' => 'Cette adresse email est déjà utilisée',
 		'tr_meliscommerce_client_pass_change_success' => 'Le mot de passe a été changé avec succès',
-		'tr_meliscommerce_client_pass_key_invalid' => '<bold>Erreur!</bold> Clef de récupération de mot de passe invalide',
-		'tr_meliscommerce_client_pass_errors' => '<bold>Erreur!</bold> Une erreur est survenue',
+		'tr_meliscommerce_client_pass_key_invalid' => 'Erreur! Clef de récupération de mot de passe invalide',
+		'tr_meliscommerce_client_pass_errors' => 'Erreur! Une erreur est survenue',
 		'tr_meliscommerce_client_common_error' => 'Une erreur est survenue, veuillez contacter l\'administrateur',
 		
 		'tr_meliscommerce_client_Contact_address_title' => 'Adresse titre',
@@ -270,6 +274,8 @@
 		
 		// Plugin MelisCommerceLoginPlugin
 		'tr_meliscommerce_plugin_login' => 'Login',
+		'tr_meliscommerce_plugin_logout' => 'Se déconnecter',
+		'tr_meliscommerce_plugin_logged_in_as' => 'Vous êtes connecté en tant que %s',
 		'tr_meliscommerce_plugin_login_description' => 'Le plugin de login affiche le formulaire pour que l\'utilisateur se connecte',
 		'tr_meliscommerce_plugin_login_email' => 'Adresse email',
 		'tr_meliscommerce_plugin_login_password' => 'Mot de passe',
@@ -486,4 +492,7 @@
         'tr_meliscommerce_client_contact_list_add_contact_button' => 'Créer un contact',
         // an account named after its contact keeps at least one (Mantis #11173)
         'tr_meliscommerce_client_last_contact_unlink' => 'Ce compte porte le nom de son contact et doit en garder au moins un : liez un autre contact avant de délier celui-ci.',
+        // keys used by the commerce logs, shown raw until now (Mantis #0011225)
+        'tr_meliscommerce_client_file_save_success' => 'Fichier ajouté au compte',
+        'tr_meliscommerce_client_file_delete_success' => 'Fichier supprimé du compte',
     );

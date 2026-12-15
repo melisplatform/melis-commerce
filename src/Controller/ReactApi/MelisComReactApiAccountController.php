@@ -57,7 +57,17 @@ class MelisComReactApiAccountController extends MelisAbstractActionController
             $filterWhere = []; $filterParams = [];
             if ($status !== null)  { $filterWhere[] = 'c.cli_status = ?';   $filterParams[] = $status; }
             if ($groupId !== null) { $filterWhere[] = 'c.cli_group_id = ?'; $filterParams[] = $groupId; }
-            if ($search !== '')    { $like = '%' . $search . '%'; $filterWhere[] = '(c.cli_name LIKE ? OR c.cli_tags LIKE ?)'; $filterParams = array_merge($filterParams, [$like, $like]); }
+            if ($search !== '')    {
+                // also the company name and the linked contacts' name / e-mail: the displayed account name comes
+                // from them in "company name" / "contact name" mode, so such accounts were not findable (Mantis #0011172)
+                $like = '%' . $search . '%';
+                $filterWhere[] = "(c.cli_name LIKE ? OR c.cli_tags LIKE ?
+                    OR EXISTS (SELECT 1 FROM melis_ecom_client_company sc WHERE sc.ccomp_client_id = c.cli_id AND sc.ccomp_name LIKE ?)
+                    OR EXISTS (SELECT 1 FROM melis_ecom_client_account_rel sr JOIN melis_ecom_client_person sp ON sp.cper_id = sr.car_client_person_id
+                               WHERE sr.car_client_id = c.cli_id
+                                 AND (CONCAT(COALESCE(sp.cper_firstname,''),' ',COALESCE(sp.cper_name,'')) LIKE ? OR sp.cper_email LIKE ?)))";
+                $filterParams = array_merge($filterParams, [$like, $like, $like, $like, $like]);
+            }
 
             $countWhere = $filterWhere ? 'WHERE ' . implode(' AND ', $filterWhere) : '';
             $total = (int) (iterator_to_array($db->query("SELECT COUNT(*) AS total FROM melis_ecom_client c $countWhere", $filterParams))[0]['total'] ?? 0);
@@ -176,9 +186,10 @@ class MelisComReactApiAccountController extends MelisAbstractActionController
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
 
             $groups = [];
-            foreach ($db->query('SELECT cgroup_id, cgroup_name FROM melis_ecom_client_groups ORDER BY cgroup_name', []) as $r) {
+            // status: the screens offer only active groups (+ the account's current one), like legacy (Mantis #0011192)
+            foreach ($db->query('SELECT cgroup_id, cgroup_name, cgroup_status FROM melis_ecom_client_groups ORDER BY cgroup_name', []) as $r) {
                 $r = (array) $r;
-                $groups[] = ['id' => (int) $r['cgroup_id'], 'name' => (string) $r['cgroup_name']];
+                $groups[] = ['id' => (int) $r['cgroup_id'], 'name' => (string) $r['cgroup_name'], 'status' => (int) $r['cgroup_status']];
             }
 
             $countries = [];
@@ -331,7 +342,36 @@ class MelisComReactApiAccountController extends MelisAbstractActionController
 
         try {
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
-            $db->query('DELETE FROM melis_ecom_client WHERE cli_id = ?', [$id]);
+            if (!iterator_to_array($db->query('SELECT cli_id FROM melis_ecom_client WHERE cli_id = ? LIMIT 1', [$id]))) {
+                return $this->jsonResponse(['success' => false, 'error' => 'Account not found'], 404);
+            }
+
+            // Mantis #0011174: the account's own rows go with it (company, addresses, contact
+            // links, coupon assignments, persistent basket). The contacts themselves are kept:
+            // they may belong to other accounts. Orders are kept as history.
+            $conn = $db->getDriver()->getConnection();
+            $conn->beginTransaction();
+            try {
+                // contacts whose default account was this one: promote another account they belong to
+                $orphans = iterator_to_array($db->query(
+                    'SELECT cpr_client_person_id FROM melis_ecom_client_person_rel WHERE cpr_client_id = ? AND cpr_default_client = 1', [$id]));
+                $db->query('DELETE FROM melis_ecom_client_person_rel WHERE cpr_client_id = ?', [$id]);
+                foreach ($orphans as $o) {
+                    $pid = (int) ((array) $o)['cpr_client_person_id'];
+                    $db->query('UPDATE melis_ecom_client_person_rel SET cpr_default_client = 1 WHERE cpr_client_person_id = ? ORDER BY cpr_id LIMIT 1', [$pid]);
+                }
+                $db->query('DELETE FROM melis_ecom_client_account_rel WHERE car_client_id = ?', [$id]);
+                $db->query('UPDATE melis_ecom_client_person SET cper_client_id = NULL WHERE cper_client_id = ?', [$id]);
+                $db->query('DELETE FROM melis_ecom_client_company WHERE ccomp_client_id = ?', [$id]);
+                $db->query('DELETE FROM melis_ecom_client_address WHERE cadd_client_id = ?', [$id]);
+                $db->query('DELETE FROM melis_ecom_coupon_client WHERE ccli_client_id = ?', [$id]);
+                $db->query('DELETE FROM melis_ecom_basket_persistent WHERE bper_client_id = ?', [$id]);
+                $db->query('DELETE FROM melis_ecom_client WHERE cli_id = ?', [$id]);
+                $conn->commit();
+            } catch (\Throwable $e) {
+                $conn->rollback();
+                throw $e;
+            }
 
             $this->getEventManager()->trigger('meliscommerce_clients_delete_end', $this, [
                 'success' => true, 'textTitle' => 'Account', 'textMessage' => 'tr_meliscommerce_client_delete_account_success',
@@ -414,6 +454,21 @@ class MelisComReactApiAccountController extends MelisAbstractActionController
             // devient obligatoire ici, cf. ticket Mantis #10677.
             if ($this->accountNameMode() === 'company_name' && trim((string) ($b['name'] ?? '')) === '') {
                 return $this->jsonResponse(['success' => false, 'error' => 'Le nom de la société est obligatoire.'], 400);
+            }
+
+            // Mantis #0011175 : effectif négatif, téléphone « abc » et site « not a url » étaient acceptés.
+            // Mêmes motifs que le formulaire legacy (config/forms/app.forms.clients.php).
+            $employees = trim((string) ($b['employees'] ?? ''));
+            if ($employees !== '' && !preg_match('/^\d+$/', $employees)) {
+                return $this->jsonResponse(['success' => false, 'error' => "L'effectif doit être un nombre entier supérieur ou égal à 0."], 400);
+            }
+            $phone = trim((string) ($b['phone'] ?? ''));
+            if ($phone !== '' && !preg_match('/^\+?[0-9 ().\/-]{3,}$/', $phone)) {
+                return $this->jsonResponse(['success' => false, 'error' => 'Numéro de téléphone invalide (chiffres, espaces, + ( ) . / - uniquement).'], 400);
+            }
+            $website = trim((string) ($b['website'] ?? ''));
+            if ($website !== '' && !preg_match('/^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?([\/?#]\S*)?$/i', $website)) {
+                return $this->jsonResponse(['success' => false, 'error' => 'Adresse de site web invalide (ex. https://www.example.com).'], 400);
             }
 
             $logoRaw = (string) ($b['logo'] ?? '');

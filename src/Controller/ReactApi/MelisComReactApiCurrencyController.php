@@ -157,12 +157,24 @@ class MelisComReactApiCurrencyController extends MelisAbstractActionController
             if ($name === '')   { return $this->jsonResponse(['success' => false, 'error' => 'Veuillez saisir le nom de la devise.'], 400); }
             if ($code === '')   { return $this->jsonResponse(['success' => false, 'error' => 'Veuillez saisir le code de la devise.'], 400); }
             if ($symbol === '') { return $this->jsonResponse(['success' => false, 'error' => 'Veuillez saisir le symbole de la devise.'], 400); }
+            // column lengths (cur_name 45, cur_code 8, cur_symbol 8): longer values were a MySQL "Data too long" → 500 (Mantis #0011189)
+            if (mb_strlen($name) > 45)  { return $this->jsonResponse(['success' => false, 'error' => 'Le nom de la devise ne doit pas dépasser 45 caractères.'], 400); }
+            if (mb_strlen($code) > 8)   { return $this->jsonResponse(['success' => false, 'error' => 'Le code de la devise ne doit pas dépasser 8 caractères.'], 400); }
+            if (mb_strlen($symbol) > 8) { return $this->jsonResponse(['success' => false, 'error' => 'Le symbole de la devise ne doit pas dépasser 8 caractères.'], 400); }
 
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
 
+            $existingCode = null;
             if ($id > 0) {
-                $existing = iterator_to_array($db->query('SELECT cur_id FROM melis_ecom_currency WHERE cur_id = ? LIMIT 1', [$id]));
+                $existing = iterator_to_array($db->query('SELECT cur_id, cur_code FROM melis_ecom_currency WHERE cur_id = ? LIMIT 1', [$id]));
                 if (empty($existing)) { return $this->jsonResponse(['success' => false, 'error' => 'Currency not found'], 404); }
+                $existingCode = (string) ((array) $existing[0])['cur_code'];
+            }
+
+            // ISO 4217: 3 letters (Mantis #0011603). An existing row may keep its current code
+            // unchanged, so currencies saved before this check can still be edited.
+            if (!preg_match('/^[A-Z]{3}$/', $code) && $code !== $existingCode) {
+                return $this->jsonResponse(['success' => false, 'error' => 'Le code de la devise doit être un code ISO 4217 de 3 lettres (ex. EUR, USD).'], 400);
             }
 
             // Dedup cur_code : refuser à la création si le code existe déjà ; en mise à jour,

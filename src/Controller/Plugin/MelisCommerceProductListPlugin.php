@@ -49,6 +49,13 @@ use Laminas\Stdlib\ArrayUtils;
  */
 class MelisCommerceProductListPlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginRouteTrait;
+    use MelisCommercePluginWidthTrait;
+    use MelisCommercePluginListParamsTrait;
+
+    /** Multi-value config fields (category tree, text types, attribute values), see the trait */
+    const LIST_PARAMS = ['m_box_category_tree_ids_selected', 'm_box_product_field_type', 'm_box_product_attribute_values_ids_selected'];
+
     public function __construct($updatesPluginConfig = array())
     {
         $this->configPluginKey = 'meliscommerce';
@@ -134,6 +141,7 @@ class MelisCommerceProductListPlugin extends MelisTemplatingPlugin
             'categoryListProducts' => $paginator,
             'nbPageBeforeAfter' => $pageNbBeforeAfter,
             'langId' => $lang,
+            'productPageId' => $this->commerceTargetPageId((string) ($this->pluginFrontConfig['m_product_page_link'] ?? '')), // page of the links when the item's SEO sets none (Mantis #0011156)
             'template' => $this->pluginFrontConfig['template_path'],
             'hasData' => (sizeof($categoryProductList) > 0) ? true : false,
             'sort_config' => $sort,
@@ -238,7 +246,7 @@ class MelisCommerceProductListPlugin extends MelisTemplatingPlugin
                     $success = false;
                     $errors = array();
                     
-                    $post = $request->getPost()->toArray();
+                    $post = $this->resolveListParams($request->getPost()->toArray(), self::LIST_PARAMS);
                     
                     if (in_array($formKey, array('melis_commerce_plugin_full_category_product_list_config', 'melis_commerce_plugin_full_category_product_list_pagination_config')))
                     {
@@ -304,6 +312,7 @@ class MelisCommerceProductListPlugin extends MelisTemplatingPlugin
         if(isset($this->pluginFrontConfig['m_col_name'])){
             $data['m_col_name'] = $this->pluginFrontConfig['m_col_name'];
         }
+        $data['m_product_page_link'] = $this->pluginFrontConfig['m_product_page_link'] ?? '';
         return $data;
     }
     
@@ -400,6 +409,7 @@ class MelisCommerceProductListPlugin extends MelisTemplatingPlugin
                 $configValues['pagination']['m_page_nb_page_before_after'] = (string)$xml->m_page_nb_page_before_after;
             }
         }
+        $configValues = array_merge($configValues, $this->commercePageLinkFromXml($xml ?? null, 'm_product_page_link'));
         return $configValues;
     }
     
@@ -409,6 +419,7 @@ class MelisCommerceProductListPlugin extends MelisTemplatingPlugin
      */
     public function savePluginConfigToXml($parameters)
     {
+        $parameters = $this->resolveListParams($parameters, self::LIST_PARAMS);
         $xmlValueFormatted = '';
     
         // template_path is mendatory for all plugins
@@ -493,6 +504,8 @@ class MelisCommerceProductListPlugin extends MelisTemplatingPlugin
         }
     
         // Something has been saved, let's generate an XML for DB
+        $xmlValueFormatted .= $this->commercePageLinkToXml($parameters, 'm_product_page_link');
+
         if (!empty($xmlValueFormatted))
         {
             $xmlValueFormatted = "\t".'<'.$this->pluginXmlDbKey.' id="'.preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($parameters['melisPluginId'] ?? '')).'">'.$xmlValueFormatted."\t".'</'.$this->pluginXmlDbKey.'>'."\n";

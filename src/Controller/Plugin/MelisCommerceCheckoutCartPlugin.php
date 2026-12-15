@@ -49,6 +49,7 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceCheckoutCartPlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginWidthTrait;
     public function __construct($updatesPluginConfig = array())
     {
         // the key of the configuration in the app.plugins.php
@@ -204,6 +205,15 @@ class MelisCommerceCheckoutCartPlugin extends MelisTemplatingPlugin
         $melisComOrderCheckoutService->setSiteId($siteId);
         $clientOrderCost = $melisComOrderCheckoutService->computeAllCosts($clientId, $clientKey);
 
+        // The computation re-validates the applied coupons (a deactivated / expired / used-up one is dropped,
+        // Mantis #0011213): show what it kept, not the coupon plugin's copy taken before it
+        $checkedCoupons = (new \Laminas\Session\Container('meliscommerce'))['checkout'][$siteId]['coupons'] ?? null;
+        if (is_array($checkedCoupons))
+        {
+            $couponView->setVariable('coupon', $checkedCoupons);
+            $generalCoupons = !empty($checkedCoupons['generalCoupons']) ? $checkedCoupons['generalCoupons'] : array();
+        }
+
         // Basket items
         $orderBasket = $clientOrderCost['costs']['order']['details'];
 
@@ -282,14 +292,16 @@ class MelisCommerceCheckoutCartPlugin extends MelisTemplatingPlugin
                 $checkOutCart[] = $data;
             }
 
+            // the coupon percentage applies after the product discounts, as computed and saved (Mantis #0011201)
             $subTotal = $clientOrderCost['costs']['order']['subTotal'];
-            
+            $couponBase = $subTotal - (float) ($clientOrderCost['costs']['order']['totalProductDiscount'] ?? 0);
+
             foreach($generalCoupons as $generalCoupon)
             {
                 $hasDiscount = true;
                 if(!empty($generalCoupon->coup_percentage))
                 {
-                    $totalDiscount = ($generalCoupon->coup_percentage / 100) * $subTotal;
+                    $totalDiscount = ($generalCoupon->coup_percentage / 100) * $couponBase;
                     $discountInfo[] = array(
                         'details' => $generalCoupon->coup_percentage.'%',
                         'amount' => number_format($totalDiscount, 2),
@@ -325,7 +337,8 @@ class MelisCommerceCheckoutCartPlugin extends MelisTemplatingPlugin
             'checkOutCartDiscountInfo' => $discountInfo,
             'checkoutShipping' => number_format($shippingTotal, 2),
             'checkOutCartTotal' => number_format($total, 2),
-            'checkOutCurrency' => $currency,
+            // Empty cart: the shop's default currency, totals showed « 0.00 » without « € » (Mantis #0011298)
+            'checkOutCurrency' => !empty($currency) ? $currency : (string) ($this->getServiceManager()->get('MelisComCurrencyService')->getDefaultCurrency()->cur_symbol ?? ''),
             'checkoutErrors' => $errors,
             'checkoutCoupon' => $couponView,
             'checkoutHasCoupon' => $hasDiscount,

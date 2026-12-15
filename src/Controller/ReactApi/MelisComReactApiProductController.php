@@ -210,7 +210,7 @@ class MelisComReactApiProductController extends MelisAbstractActionController
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
             $lang = $this->langId();
             $categories = [];
-            foreach ($db->query('SELECT c.cat_id, t.catt_name FROM melis_ecom_category c LEFT JOIN melis_ecom_category_trans t ON t.catt_category_id = c.cat_id AND t.catt_lang_id = ? WHERE c.cat_father_cat_id <> -1 ORDER BY t.catt_name', [$lang]) as $r) {
+            foreach ($db->query('SELECT c.cat_id, ' . $this->categoryNameSql('c.cat_id', (int) $lang) . ' AS catt_name FROM melis_ecom_category c WHERE c.cat_father_cat_id <> -1 ORDER BY catt_name', []) as $r) {
                 $r = (array) $r; $categories[] = ['id' => (int) $r['cat_id'], 'name' => (string) ($r['catt_name'] ?? ('#' . $r['cat_id']))];
             }
             $languages = [];
@@ -462,8 +462,14 @@ class MelisComReactApiProductController extends MelisAbstractActionController
             if ($sku === '') { return $this->jsonResponse(['success' => false, 'error' => 'Le SKU est obligatoire.'], 400); }
 
             $db  = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
+            if ($this->skuTaken($db, $sku, $varId)) { return $this->jsonResponse(['success' => false, 'error' => 'Ce SKU est déjà utilisé.'], 409); }
             $now = date('Y-m-d H:i:s');
             $uid = $this->currentUserId();
+
+            // Un produit sans variante principale : la variante créée le devient (Mantis #0011184).
+            if (!$isMain && $varId <= 0 && !iterator_to_array($db->query('SELECT var_id FROM melis_ecom_variant WHERE var_prd_id = ? AND var_main_variant = 1 LIMIT 1', [$prdId]))) {
+                $isMain = 1;
+            }
 
             // Une seule variante principale par produit.
             if ($isMain) { $db->query('UPDATE melis_ecom_variant SET var_main_variant = 0 WHERE var_prd_id = ?', [$prdId]); }
@@ -541,6 +547,7 @@ class MelisComReactApiProductController extends MelisAbstractActionController
             $vals = ['price_prd_id' => $prdId, 'price_var_id' => $varId, 'price_country_id' => (int) ($body['countryId'] ?? 0), 'price_currency' => (int) ($body['currency'] ?? 0), 'price_group_id' => 1,
                 'price_net' => $num($body['net'] ?? null), 'price_gross' => $num($body['gross'] ?? null), 'price_vat_percent' => $num($body['vatPercent'] ?? null),
                 'price_vat_price' => $num($body['vatPrice'] ?? null), 'price_other_tax_price' => $num($body['otherTax'] ?? null)];
+            if ($priceErr = $this->priceError($vals)) { return $this->jsonResponse(['success' => false, 'error' => $priceErr], 400); }
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
             if ($priceId > 0) {
                 $set = implode(', ', array_map(fn($c) => "$c = ?", array_keys($vals)));
@@ -629,6 +636,7 @@ class MelisComReactApiProductController extends MelisAbstractActionController
             $body = json_decode($this->getRequest()->getContent(), true) ?? [];
             $items = is_array($body['items'] ?? null) ? $body['items'] : [];
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
+            if ($seoErr = $this->seoUrlConflict($db, $items, 'variant', $varId)) { return $this->jsonResponse(['success' => false, 'error' => $seoErr], 409); }
             $existing = [];
             foreach ($db->query('SELECT eseo_id, eseo_lang_id FROM melis_ecom_seo WHERE eseo_variant_id = ?', [$varId]) as $r) { $r = (array) $r; $existing[(int) $r['eseo_lang_id']] = (int) $r['eseo_id']; }
             $seoData = [];
@@ -711,6 +719,7 @@ class MelisComReactApiProductController extends MelisAbstractActionController
                 'price_vat_price'  => $num($body['vatPrice'] ?? null),
                 'price_other_tax_price' => $num($body['otherTax'] ?? null),
             ];
+            if ($priceErr = $this->priceError($price)) { return $this->jsonResponse(['success' => false, 'error' => $priceErr], 400); }
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
             ob_start();
             $this->getServiceManager()->get('MelisComProductService')->saveProductPrices($price, $priceId ?: null);
@@ -842,6 +851,7 @@ class MelisComReactApiProductController extends MelisAbstractActionController
             $userId = (int) ($body['userId'] ?? 0);
             $email  = trim((string) ($body['email'] ?? ''));
             $level  = ($body['stockLevel'] ?? '') === '' ? 0 : (int) $body['stockLevel'];
+            if ($level < 0) { return $this->jsonResponse(['success' => false, 'error' => 'L\'alerte de stock ne peut pas être négative.'], 400); }
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
             if ($userId > 0) {
                 $uRows = iterator_to_array($db->query('SELECT usr_email FROM melis_core_user WHERE usr_id = ? LIMIT 1', [$userId]));
@@ -960,7 +970,8 @@ class MelisComReactApiProductController extends MelisAbstractActionController
         if ($deny = $this->denyUnlessAccess()) { return $deny; }
         $prdId = (int) $this->params()->fromRoute('id', 0);
         $varId = (int) $this->params()->fromRoute('variantId', 0);
-        if ($prdId <= 0 || $varId <= 0) { return $this->jsonResponse(['success' => false, 'error' => 'Invalid variant'], 400); }
+        // variantId 0 = variant not created yet: the product's attributes, nothing selected (Mantis #0011184)
+        if ($prdId <= 0 || $varId < 0) { return $this->jsonResponse(['success' => false, 'error' => 'Invalid variant'], 400); }
         try {
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
             $lang = $this->langId();
@@ -1076,26 +1087,16 @@ class MelisComReactApiProductController extends MelisAbstractActionController
         $subtypeId = ($body['typeId'] ?? null) !== null ? (int) $body['typeId'] : null;
         $countryId = ($body['countryId'] ?? null) !== null ? (int) $body['countryId'] : -1;
         $data      = (string) ($body['data'] ?? '');
+        $safe      = $this->uploadFileName($body, $name, $kind); // validates the extension (throws)
         if (($p = strpos($data, ',')) !== false && strpos($data, ';base64') !== false) { $data = substr($data, $p + 1); }
         $bytes = base64_decode($data, true);
         if ($bytes === false || $bytes === '') { throw new \InvalidArgumentException('Fichier invalide.'); }
-
-        // Le dossier /media/commerce est servi par le serveur web : seules les extensions de la
-        // liste (images + documents) sont acceptées, comme pour Account/Order.
-        $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
-        $allowedExt = $kind === 'image'
-            ? ['jpg','jpeg','jfif','png','gif','webp','avif','svg','bmp','ico']
-            : ['jpg','jpeg','jfif','png','gif','webp','avif','svg','bmp','ico','pdf','doc','docx','xls','xlsx','ppt','pptx','odt','ods','odp','txt','csv','rtf','zip'];
-        if (!in_array($ext, $allowedExt, true)) {
-            throw new \InvalidArgumentException('Extension de fichier non autorisée (.' . $ext . '). Extensions acceptées : ' . implode(', ', $allowedExt) . '.');
-        }
 
         $docroot = (string) ($_SERVER['DOCUMENT_ROOT'] ?? '');
         if ($docroot === '' || !is_dir($docroot)) { $docroot = getcwd() ?: '/var/www/melis/public'; }
         $dir = rtrim($docroot, '/') . '/media/commerce/' . $prdId;
         if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) { throw new \RuntimeException('Dossier média inaccessible.'); }
 
-        $safe  = preg_replace('/[^A-Za-z0-9._-]/', '_', $name) ?: 'file';
         $fname = substr(md5(uniqid('', true)), 0, 8) . '_' . $safe;
         if (file_put_contents($dir . '/' . $fname, $bytes) === false) { throw new \RuntimeException('Écriture du fichier impossible.'); }
 
@@ -1110,6 +1111,41 @@ class MelisComReactApiProductController extends MelisAbstractActionController
         $docId = (int) iterator_to_array($db->query('SELECT LAST_INSERT_ID() AS id', []))[0]['id'];
         $db->query("INSERT INTO melis_ecom_doc_relations (rdoc_doc_id, $relCol, rdoc_country_id) VALUES (?, ?, ?)", [$docId, $relId, $countryId]);
         return $docId;
+    }
+
+    /**
+     * Stored file name (sanitized) of an upload, with an allowed extension taken from the uploaded file itself:
+     * its original name (body.fileName), else the display name ("Nom"), else the data-URL MIME type. The extension
+     * was read from "Nom" only, which the editor fills WITHOUT the extension → "(.) non autorisée" (Mantis #0011180).
+     *
+     * Sécurité : le dossier /media/commerce est servi par le serveur web. Sans allow-list d'extension, un fichier
+     * .php (ou .phtml…) y serait exécutable → RCE. On refuse toute extension hors liste (images + documents).
+     */
+    private function uploadFileName(array $body, string $name, string $kind): string
+    {
+        $allowedExt = $kind === 'image'
+            ? ['jpg','jpeg','jfif','png','gif','webp','avif','svg','bmp','ico']
+            : ['jpg','jpeg','jfif','png','gif','webp','avif','svg','bmp','ico','pdf','doc','docx','xls','xlsx','ppt','pptx','odt','ods','odp','txt','csv','rtf','zip'];
+        $mimeExt = [
+            'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp', 'image/avif' => 'avif',
+            'image/svg+xml' => 'svg', 'image/bmp' => 'bmp', 'image/x-icon' => 'ico', 'image/vnd.microsoft.icon' => 'ico',
+            'application/pdf' => 'pdf', 'text/plain' => 'txt', 'text/csv' => 'csv', 'application/zip' => 'zip',
+        ];
+        $orig = basename(trim((string) ($body['fileName'] ?? '')));
+        $ext  = strtolower(pathinfo($orig, PATHINFO_EXTENSION));
+        $base = $orig !== '' ? pathinfo($orig, PATHINFO_FILENAME) : '';
+        if ($ext === '') {
+            $ext  = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+            $base = $ext !== '' ? pathinfo($name, PATHINFO_FILENAME) : $name;
+        }
+        if ($ext === '' && preg_match('#^data:([a-z0-9.+/-]+);base64,#i', (string) ($body['data'] ?? ''), $m)) {
+            $ext = $mimeExt[strtolower($m[1])] ?? '';
+        }
+        if (!in_array($ext, $allowedExt, true)) {
+            throw new \InvalidArgumentException('Extension de fichier non autorisée (.' . $ext . '). Extensions acceptées : ' . implode(', ', $allowedExt) . '.');
+        }
+        $base = preg_replace('/[^A-Za-z0-9._-]/', '_', (string) $base) ?: 'file';
+        return $base . '.' . $ext;
     }
 
     /** Trigger meliscommerce_document_save_{image|file}_end, mirroring legacy's docType-based event split. */
@@ -1140,7 +1176,7 @@ class MelisComReactApiProductController extends MelisAbstractActionController
         if (!is_dir($dstDir) && !@mkdir($dstDir, 0775, true) && !is_dir($dstDir)) { return; }
 
         $docs = iterator_to_array($db->query(
-            "SELECT d.doc_id, d.doc_name, d.doc_path, d.doc_type_id, dr.rdoc_country_id
+            "SELECT d.doc_id, d.doc_name, d.doc_path, d.doc_type_id, d.doc_subtype_id, dr.rdoc_country_id
              FROM melis_ecom_doc_relations dr
              JOIN melis_ecom_document d ON d.doc_id = dr.rdoc_doc_id
              WHERE dr.$relCol = ?
@@ -1161,8 +1197,9 @@ class MelisComReactApiProductController extends MelisAbstractActionController
             if (!@copy($srcPath, $dstPath)) { continue; }
 
             $newDocPath = '/media/commerce/' . $dstDirId . '/' . $fname;
-            $db->query('INSERT INTO melis_ecom_document (doc_name, doc_path, doc_type_id) VALUES (?, ?, ?)',
-                [(string) $row['doc_name'], $newDocPath, (int) $row['doc_type_id']]);
+            // doc_subtype_id = the image type (Default, Small…): was lost on duplication (Mantis #0011605)
+            $db->query('INSERT INTO melis_ecom_document (doc_name, doc_path, doc_type_id, doc_subtype_id) VALUES (?, ?, ?, ?)',
+                [(string) $row['doc_name'], $newDocPath, (int) $row['doc_type_id'], $row['doc_subtype_id'] !== null ? (int) $row['doc_subtype_id'] : null]);
             $newDocId = (int) iterator_to_array($db->query('SELECT LAST_INSERT_ID() AS id', []))[0]['id'];
             $db->query("INSERT INTO melis_ecom_doc_relations (rdoc_doc_id, $relCol, rdoc_country_id) VALUES (?, ?, ?)",
                 [$newDocId, $dstRelId, $row['rdoc_country_id']]);
@@ -1257,7 +1294,11 @@ class MelisComReactApiProductController extends MelisAbstractActionController
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
             $rows = iterator_to_array($db->query('SELECT var_sku FROM melis_ecom_variant WHERE var_id = ? LIMIT 1', [$varId]));
             if (empty($rows)) { return $this->jsonResponse(['success' => false, 'error' => 'Not found'], 404); }
-            if ($sku === '') { $sku = ((string) ((array) $rows[0])['var_sku']) . '-copy'; }
+            if ($sku === '') {
+                $sku = $this->freeValue(fn($v) => $this->skuTaken($db, $v), ((string) ((array) $rows[0])['var_sku']) . '-copy');
+            } elseif ($this->skuTaken($db, $sku)) {
+                return $this->jsonResponse(['success' => false, 'error' => 'Ce SKU est déjà utilisé.'], 409);
+            }
 
             // Duplicate without images/docs — service's duplicateDocuments has a broken dir path
             $variant = [['var_id' => $varId, 'var_sku' => $sku, 'var_main_variant' => 0]];
@@ -1331,6 +1372,9 @@ class MelisComReactApiProductController extends MelisAbstractActionController
             $name      = trim((string) ($body['name'] ?? ''));
             $typeId    = ($body['typeId'] ?? null) !== null ? (int) $body['typeId'] : null;
             $countryId = ($body['countryId'] ?? null) !== null ? (int) $body['countryId'] : -1;
+            // a replacement file gets the same extension allow-list as a new upload, checked before any change — a "Nom"
+            // of x.php used to be written as-is (Mantis #0011180)
+            $safe = !empty($body['data']) ? $this->uploadFileName($body, $name ?: 'file', $isImage ? 'image' : 'file') : null;
 
             if ($isImage) {
                 $db->query('UPDATE melis_ecom_document SET doc_name = ?, doc_subtype_id = ? WHERE doc_id = ?', [$name, $typeId, $docId]);
@@ -1353,7 +1397,6 @@ class MelisComReactApiProductController extends MelisAbstractActionController
                     if ($docroot === '' || !is_dir($docroot)) { $docroot = getcwd() ?: '/var/www/melis/public'; }
                     $dir = rtrim($docroot, '/') . '/media/commerce/' . $prdId;
                     if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) { /* ignore dir error */ }
-                    $safe  = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($name ?: 'file')) ?: 'file';
                     $fname = substr(md5(uniqid('', true)), 0, 8) . '_' . $safe;
                     if (file_put_contents($dir . '/' . $fname, $bytes) !== false) {
                         $path = '/media/commerce/' . $prdId . '/' . $fname;
@@ -1365,6 +1408,8 @@ class MelisComReactApiProductController extends MelisAbstractActionController
             $this->triggerDocumentSaveEvent(['kind' => $isImage ? 'image' : 'file'], 'ECOM_DOCUMENT', $docId, true);
 
             return $this->jsonResponse(['success' => true, 'data' => null]);
+        } catch (\InvalidArgumentException $e) {
+            return $this->jsonResponse(['success' => false, 'error' => $e->getMessage()], 400);
         } catch (\Throwable $e) { return $this->errorResponse($e); }
     }
 
@@ -1489,8 +1534,12 @@ class MelisComReactApiProductController extends MelisAbstractActionController
             // un texte associé, validé séparément par son propre form quand on l'ajoute) : ne PAS exiger
             // de nom ici, sinon impossible de créer un produit avec juste sa référence.
             if ($reference === '') { return $this->jsonResponse(['success' => false, 'error' => 'La référence est obligatoire.'], 400); }
+            // a stock alert threshold below 0 makes no sense (Mantis #0011181) — negative stock quantities stay allowed
+            if ($stockLow !== null && $stockLow < 0) { return $this->jsonResponse(['success' => false, 'error' => 'L\'alerte de stock ne peut pas être négative.'], 400); }
 
             $db   = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
+            if ($this->referenceTaken($db, $reference, $id)) { return $this->jsonResponse(['success' => false, 'error' => 'Cette référence est déjà utilisée par un autre produit.'], 409); }
+            if ($seoErr = $this->seoUrlConflict($db, $seo, 'product', $id)) { return $this->jsonResponse(['success' => false, 'error' => $seoErr], 409); }
             $ttId = $this->titleTypeId($db);
             $now  = date('Y-m-d H:i:s');
             $uid  = $this->currentUserId();
@@ -1603,12 +1652,23 @@ class MelisComReactApiProductController extends MelisAbstractActionController
 
             $db = $this->getServiceManager()->get('Laminas\Db\Adapter\AdapterInterface');
 
+            // Référence unique (Mantis #0011183) ; vide → « <référence>-copy » libre plutôt que la même
+            // référence que l'original (Mantis #0011184).
+            if ($ref !== '' && $this->referenceTaken($db, $ref)) {
+                return $this->jsonResponse(['success' => false, 'error' => 'Cette référence est déjà utilisée par un autre produit.'], 409);
+            }
+            if ($ref === '') {
+                $src = iterator_to_array($db->query('SELECT prd_reference FROM melis_ecom_product WHERE prd_id = ? LIMIT 1', [$id]));
+                if (empty($src)) { return $this->jsonResponse(['success' => false, 'error' => 'Not found'], 404); }
+                $ref = $this->freeValue(fn($v) => $this->referenceTaken($db, $v), ((string) ((array) $src[0])['prd_reference']) . '-copy');
+            }
+
             // Duplicate without images/docs — service's duplicateDocuments has a broken dir path
             ob_start();
             $newId = $this->getServiceManager()->get('MelisComDuplicationService')->duplicateProduct($id, $status, false, false);
             ob_end_clean();
             if (!is_numeric($newId) || (int) $newId <= 0) { return $this->jsonResponse(['success' => false, 'error' => 'Échec de la duplication.'], 500); }
-            if ($ref !== '') { $db->query('UPDATE melis_ecom_product SET prd_reference = ? WHERE prd_id = ?', [$ref, (int) $newId]); }
+            $db->query('UPDATE melis_ecom_product SET prd_reference = ? WHERE prd_id = ?', [$ref, (int) $newId]);
 
             // Manually copy product media (images and/or files)
             if ($dupImages || $dupDocs) {
@@ -1625,7 +1685,7 @@ class MelisComReactApiProductController extends MelisAbstractActionController
                 foreach ($srcVariants as $sv) {
                     $sv = (array) $sv;
                     $origSku = (string) ($sv['var_sku'] ?? '');
-                    $varEntry = [['var_id' => (int) $sv['var_id'], 'var_sku' => $origSku !== '' ? $origSku . '-' . (int) $newId : '', 'var_main_variant' => (int) $sv['var_main_variant']]];
+                    $varEntry = [['var_id' => (int) $sv['var_id'], 'var_sku' => $origSku !== '' ? $this->freeValue(fn($v) => $this->skuTaken($db, $v), $origSku . '-' . (int) $newId) : '', 'var_main_variant' => (int) $sv['var_main_variant']]];
                     ob_start();
                     $newVarId = $dupSrv->duplicateVariant($varEntry, $status, false, false, (int) $newId);
                     ob_end_clean();
@@ -1665,12 +1725,89 @@ class MelisComReactApiProductController extends MelisAbstractActionController
     }
 
     // ─── Helpers ───────────────────────────────────────────────────────────────
+    /**
+     * A price can end up in a cart and an order total: amounts must be >= 0 and the VAT rate
+     * between 0 and 100 % (Mantis #0011181). Returns the error message, or null.
+     */
+    private function priceError(array $price): ?string
+    {
+        $labels = ['price_net' => 'Le prix HT', 'price_gross' => 'Le prix TTC', 'price_vat_price' => 'Le montant de TVA', 'price_other_tax_price' => 'L\'autre taxe'];
+        foreach ($labels as $col => $label) {
+            if ($price[$col] !== null && !is_finite($price[$col])) { return $label . ' n\'est pas un nombre valide.'; }
+            if ($price[$col] !== null && $price[$col] < 0) { return $label . ' ne peut pas être négatif.'; }
+        }
+        $vat = $price['price_vat_percent'];
+        if ($vat !== null && (!is_finite($vat) || $vat < 0 || $vat > 100)) { return 'Le taux de TVA doit être compris entre 0 et 100 %.'; }
+        return null;
+    }
+
+    /**
+     * An SEO URL is unique across products, variants and categories, as the legacy form checks it
+     * (MelisComSeoService::validateSEOData). The URL is compared once normalised the way
+     * MelisComSeoService::saveSeo() stores it. Returns the error message, or null (Mantis #0011606).
+     *
+     * @param string $type 'product' | 'variant'
+     */
+    private function seoUrlConflict($db, array $seo, string $type, int $typeId): ?string
+    {
+        $tree = $this->getServiceManager()->get('MelisEngineTree');
+        foreach ($seo as $s) {
+            if (!is_array($s)) { continue; }
+            $url = trim((string) ($s['url'] ?? ''));
+            if ($url === '') { continue; }
+            $url = str_replace(' ', '', (string) $tree->cleanLink(mb_strtolower((string) $tree->cleanString(mb_strtolower($url)))));
+            if ($url === '') { continue; }
+            $col = $type === 'variant' ? 'eseo_variant_id' : 'eseo_product_id';
+            $taken = iterator_to_array($db->query(
+                "SELECT eseo_id FROM melis_ecom_seo WHERE eseo_url = ? AND NOT ($col <=> ?) LIMIT 1",
+                [$url, $typeId > 0 ? $typeId : -1]
+            ));
+            if ($taken) {
+                $lang = iterator_to_array($db->query('SELECT elang_name FROM melis_ecom_lang WHERE elang_id = ? LIMIT 1', [(int) ($s['langId'] ?? 0)]));
+                $langName = $lang ? ' (' . ucfirst((string) ((array) $lang[0])['elang_name']) . ')' : '';
+                return 'L\'URL SEO « ' . $url . ' »' . $langName . ' est déjà utilisée, veuillez en choisir une autre.';
+            }
+        }
+        return null;
+    }
+
+    /** SKU identifies the variant in carts, orders and stock: unique across variants (Mantis #0011183). */
+    private function skuTaken($db, string $sku, int $exceptVarId = 0): bool
+    {
+        return (bool) iterator_to_array($db->query('SELECT var_id FROM melis_ecom_variant WHERE var_sku = ? AND var_id <> ? LIMIT 1', [$sku, $exceptVarId]));
+    }
+
+    private function referenceTaken($db, string $reference, int $exceptPrdId = 0): bool
+    {
+        return (bool) iterator_to_array($db->query('SELECT prd_id FROM melis_ecom_product WHERE prd_reference = ? AND prd_id <> ? LIMIT 1', [$reference, $exceptPrdId]));
+    }
+
+    /** $base, or $base-2, $base-3… : the first value $taken() refuses not. */
+    private function freeValue(callable $taken, string $base): string
+    {
+        for ($v = $base, $n = 2; $taken($v) && $n < 1000; $n++) { $v = $base . '-' . $n; }
+        return $v;
+    }
+
+    /**
+     * Category label: BO language, else any non-empty label, else "#id". Only the BO language was read,
+     * so the list column was empty and the filter had nameless categories (Mantis #0011182).
+     * $catCol is a trusted column name, $lang a validated integer (both inlined).
+     */
+    private function categoryNameSql(string $catCol, int $lang): string
+    {
+        return "COALESCE("
+             . "NULLIF((SELECT ct.catt_name FROM melis_ecom_category_trans ct WHERE ct.catt_category_id = $catCol AND ct.catt_lang_id = $lang LIMIT 1), ''),"
+             . "(SELECT ct2.catt_name FROM melis_ecom_category_trans ct2 WHERE ct2.catt_category_id = $catCol AND ct2.catt_name <> '' ORDER BY ct2.catt_id LIMIT 1),"
+             . "CONCAT('#', $catCol))";
+    }
+
     private function formatProduct(array $r, $db, int $lang): array
     {
         $id   = (int) $r['prd_id'];
         $name = trim((string) ($r['name_cur'] ?? '')) ?: trim((string) ($r['name_any'] ?? '')) ?: trim((string) ($r['prd_reference'] ?? '')) ?: ('#' . $id);
         $categories = [];
-        foreach ($db->query('SELECT t.catt_name FROM melis_ecom_product_category pc JOIN melis_ecom_category c ON c.cat_id = pc.pcat_cat_id LEFT JOIN melis_ecom_category_trans t ON t.catt_category_id = c.cat_id AND t.catt_lang_id = ? WHERE pc.pcat_prd_id = ? ORDER BY pc.pcat_order', [$lang, $id]) as $cr) {
+        foreach ($db->query('SELECT ' . $this->categoryNameSql('c.cat_id', $lang) . ' AS catt_name FROM melis_ecom_product_category pc JOIN melis_ecom_category c ON c.cat_id = pc.pcat_cat_id WHERE pc.pcat_prd_id = ? ORDER BY pc.pcat_order', [$id]) as $cr) {
             $cr = (array) $cr; if (!empty($cr['catt_name'])) { $categories[] = (string) $cr['catt_name']; }
         }
         return [

@@ -14,6 +14,7 @@ use MelisFront\Navigation\MelisFrontNavigation;
 
 use Laminas\Mvc\Controller\Plugin\Redirect;
 use Laminas\View\Model\ViewModel;
+use Laminas\Session\Container;
 /**
  * This plugin implements the business logic of the
  * "Login" plugin.
@@ -49,6 +50,8 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceLoginPlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginLogoutTrait;
+    use MelisCommercePluginWidthTrait;
     public function __construct($updatesPluginConfig = array())
     {
         // the key of the configuration in the app.plugins.php
@@ -63,6 +66,8 @@ class MelisCommerceLoginPlugin extends MelisTemplatingPlugin
      */
     public function front()
     {
+        $this->handleFrontLogout(); // "?m_logout=1" (Mantis #0011208)
+
         // Get the parameters and config from $this->pluginFrontConfig (default > hardcoded > get > post)
         $appConfigForm = (!empty($this->pluginFrontConfig['forms']['meliscommerce_login'])) ? $this->pluginFrontConfig['forms']['meliscommerce_login'] : array();
         
@@ -86,7 +91,25 @@ class MelisCommerceLoginPlugin extends MelisTemplatingPlugin
         $errors = array();
         
         $loginForm->setData($this->pluginFrontConfig);
-        
+
+        // Post/Redirect/Get (Mantis #0011215): the result page of the login POST was the POST response,
+        // so a reload re-sent the e-mail and password. A front, non-AJAX POST now stores its result in
+        // the session and redirects to the same URL; that GET shows it once.
+        $request = $this->getController()->getRequest();
+        $prg = $this->renderMode !== 'melis' && $request->isPost() && !$request->isXmlHttpRequest();
+        $prgSession = new Container('meliscommerce');
+        if (!$request->isPost() && !empty($prgSession['login-prg'])) {
+            $flash = $prgSession['login-prg'];
+            unset($prgSession['login-prg']);
+            $success = (int) ($flash['success'] ?? 0);
+            $message = $flash['message'] ?? null;
+            $errors = $flash['errors'] ?? [];
+            $loginForm->get('m_login')->setValue((string) ($flash['login'] ?? ''));
+            if ($errors) {
+                $loginForm->setMessages($errors);
+            }
+        }
+
         if ($is_submit)
         {
             if($loginForm->isValid())
@@ -111,7 +134,8 @@ class MelisCommerceLoginPlugin extends MelisTemplatingPlugin
                      * This will redirect to the $redirection_link url 
                      * if the request is not from ajax request
                      */
-                    if (!$this->getController()->getRequest()->isXmlHttpRequest())
+                    // (no redirection link configured → stay on the page: toUrl('') made the response a 500)
+                    if ($redirection_link !== '' && !$this->getController()->getRequest()->isXmlHttpRequest())
                     {
                         $this->getController()->redirect()->toUrl($redirection_link);
                     }
@@ -124,6 +148,11 @@ class MelisCommerceLoginPlugin extends MelisTemplatingPlugin
                 // Retrieving the errors occured on form validation
                 $errors = $loginForm->getMessages();
             }
+
+            if ($prg && $this->getController()->getResponse()->getStatusCode() < 300) {
+                $prgSession['login-prg'] = ['success' => $success, 'message' => $message, 'errors' => $errors, 'login' => (string) $m_login];
+                $this->getController()->redirect()->toUrl($request->getUriString());
+            }
         }
         
         /**
@@ -131,18 +160,23 @@ class MelisCommerceLoginPlugin extends MelisTemplatingPlugin
          * after submission of the form proivided of this plugin
          */
         $loginForm->get('m_login_is_submit')->setValue(true);
-        
-        
-        
+
+        // Never render the submitted password back into the page (Mantis #0011163): after a failed
+        // login the form was re-displayed with value="<password>" in the HTML source.
+        $loginForm->get('m_password')->setValue('');
+
         // Create an array with the variables that will be available in the view
         $viewVariables = array(
             'login' => $loginForm,
             'redirect_link' => $redirection_link,
             'message' => $message,
             'success' => $success,
-            'errors' => $errors
+            'errors' => $errors,
+            // a logged-in visitor got the login form again, with no way to log out (Mantis #0011208)
+            'loggedInName' => $this->renderMode === 'melis' ? '' : $this->loggedInName(),
+            'logoutLink' => $this->logoutLink(),
         );
-        
+
         // return the variable array and let the view be created
         return $viewVariables;
     }

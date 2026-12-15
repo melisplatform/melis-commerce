@@ -47,6 +47,10 @@ use Laminas\View\Model\ViewModel;
  */
 class MelisCommerceCategoryProductListPlugin extends MelisTemplatingPlugin
 {
+    use MelisCommercePluginRouteTrait;
+    use MelisCommercePluginWidthTrait;
+    use MelisCommercePluginListParamsTrait;
+
     public function __construct($updatesPluginConfig = array())
     {
         $this->configPluginKey = 'meliscommerce';
@@ -68,6 +72,10 @@ class MelisCommerceCategoryProductListPlugin extends MelisTemplatingPlugin
         
         $categoryIds    =   !empty($data['m_category_ids'])                 ? $data['m_category_ids'] : array();
         $includeSubCats =   !empty($data['m_include_sub_category_products']) ? true : false;
+        // A category link (…/cid/N, from the CategoryTree) shows that category, not the ones set in the plugin (Mantis #0011156)
+        if ($routeCategoryId = $this->commerceRouteParam('categoryId')) {
+            $categoryIds = [$routeCategoryId];
+        }
 
         $onlyValid = true;
         
@@ -104,6 +112,15 @@ class MelisCommerceCategoryProductListPlugin extends MelisTemplatingPlugin
                 }
                 
                 $val->products = $prdSrv->getProductList($langId, $categoryIds, $countryId, $onlyValid, null, $prdLimit, $prdOrderColumn, $prdOrder);
+
+                // Same price and format as ProductList / RelatedProducts / the cart (Mantis #0011160): the
+                // template printed the last raw price row with no currency and no decimals.
+                $ecomAuthSrv = $this->getServiceManager()->get('MelisComAuthenticationService');
+                $clientGroupId = $ecomAuthSrv->hasIdentity() ? $ecomAuthSrv->getClientGroup() : 1;
+                foreach ($val->products as $product) {
+                    $basic = $prdSrv->getProductBasicDetails($product->getId(), $countryId, $clientGroupId, $langId);
+                    $product->display_price = $basic['prd_price_details'] ?? [];
+                }
             }
         }
         
@@ -111,6 +128,7 @@ class MelisCommerceCategoryProductListPlugin extends MelisTemplatingPlugin
         $viewVariables = array(
             'categoryProducts' => $cats,
             'langId' => $langId,
+            'productPageId' => $this->commerceTargetPageId((string) ($this->pluginFrontConfig['m_product_page_link'] ?? '')), // page of the links when the item's SEO sets none (Mantis #0011156)
             'pluginId' => $data['id'],
         );
        
@@ -206,7 +224,7 @@ class MelisCommerceCategoryProductListPlugin extends MelisTemplatingPlugin
                     $success = false;
                     $errors = array();
                     
-                    $post = $request->getPost()->toArray();
+                    $post = $this->resolveListParams($request->getPost()->toArray(), ['m_category_ids']);
                     if (in_array($formKey, array('melis_commerce_plugin_category_product_list_config', 'melis_commerce_plugin_category_product_list_product_config')))
                     {
                         $form->setData($post);
@@ -246,12 +264,27 @@ class MelisCommerceCategoryProductListPlugin extends MelisTemplatingPlugin
                             }
                         }
                         
-                        if (empty($errors)) 
+                        if (empty($errors))
                         {
                             $success = true;
                         }
                     }
-                    
+                    else
+                    {
+                        // Tabs added by other modules (e.g. MelisCacheInternal's "Partial Caching"): validate
+                        // them with their own form instead of always failing the save.
+                        $form->setData($post);
+
+                        if ($form->isValid())
+                        {
+                            $success = true;
+                        }
+                        else
+                        {
+                            $errors = $form->getMessages();
+                        }
+                    }
+
                     if (!empty($errors))
                     {
                         foreach ($errors as $keyError => $valueError)
@@ -357,6 +390,7 @@ class MelisCommerceCategoryProductListPlugin extends MelisTemplatingPlugin
             }
         }
        
+        $configValues = array_merge($configValues, $this->commercePageLinkFromXml($xml ?? null, 'm_product_page_link'));
         return $configValues;
     }
     
@@ -366,6 +400,7 @@ class MelisCommerceCategoryProductListPlugin extends MelisTemplatingPlugin
      */
     public function savePluginConfigToXml($parameters)
     {
+        $parameters = $this->resolveListParams($parameters, ['m_category_ids']);
         $xmlValueFormatted = '';
         
         // template_path is mendatory for all plugins
@@ -415,6 +450,8 @@ class MelisCommerceCategoryProductListPlugin extends MelisTemplatingPlugin
         }
         
         // Something has been saved, let's generate an XML for DB
+        $xmlValueFormatted .= $this->commercePageLinkToXml($parameters, 'm_product_page_link');
+
         if (!empty($xmlValueFormatted))
         {
             $xmlValueFormatted = "\t".'<'.$this->pluginXmlDbKey.' id="'.preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($parameters['melisPluginId'] ?? '')).'">'.$xmlValueFormatted."\t".'</'.$this->pluginXmlDbKey.'>'."\n";
