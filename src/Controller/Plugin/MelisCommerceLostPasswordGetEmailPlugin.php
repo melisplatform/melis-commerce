@@ -112,8 +112,7 @@ class MelisCommerceLostPasswordGetEmailPlugin extends MelisTemplatingPlugin
                     
                     // Checking if the Email entered is existing on the database
                     $clientPerson = $clientSrv->getClientPersonByEmail($data['m_email']);
-                    // Same neutral answer whether or not the address has an account: "Email does not
-                    // exist" let anyone test which e-mails are customers (Mantis #0011158).
+                    // Same neutral answer in every case (Mantis #0011158).
                     $message = $translator->translate('tr_meliscommerce_plugin_lost_password_sent_if_exists');
                     $success = 1;
                     $lostPassword->get('m_email')->setValue('');
@@ -344,7 +343,7 @@ class MelisCommerceLostPasswordGetEmailPlugin extends MelisTemplatingPlugin
         // Something has been saved, let's generate an XML for DB
         if (!empty($xmlValueFormatted))
         {
-            $xmlValueFormatted = "\t".'<'.$this->pluginXmlDbKey.' id="'.$parameters['melisPluginId'].'">'.$xmlValueFormatted."\t".'</'.$this->pluginXmlDbKey.'>'."\n";
+            $xmlValueFormatted = "\t".'<'.$this->pluginXmlDbKey.' id="'.preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($parameters['melisPluginId'] ?? '')).'">'.$xmlValueFormatted."\t".'</'.$this->pluginXmlDbKey.'>'."\n";
         }
         
         return $xmlValueFormatted;

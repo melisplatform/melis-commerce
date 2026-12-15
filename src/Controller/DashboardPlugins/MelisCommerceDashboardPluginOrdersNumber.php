@@ -35,6 +35,17 @@ class MelisCommerceDashboardPluginOrdersNumber extends MelisCoreDashboardTemplat
         $className = array_pop($path);
         $isAccessable = $dashboardPluginsService->canAccess($className);
 
+        /**
+         * Sans accès, on rend le même template (qui gère isAccessable=false)
+         * sans charger aucune donnée commerce.
+         */
+        if (empty($isAccessable)) {
+            $view = new ViewModel();
+            $view->setTemplate('MelisCommerceDashboardPluginOrdersNumber/dashboard/commerce-orders');
+            $view->isAccessable = false;
+            return $view;
+        }
+
         $melisOrdersService = $this->getServiceManager()->get('MelisComOrderService');
         $melisTranslation = $this->getServiceManager()->get('MelisCoreTranslation');
         $melisCoreConfig = $this->getServiceManager()->get('MelisCoreConfig');

@@ -313,6 +313,27 @@ class MelisComDocumentController extends MelisAbstractActionController
                     $fileName = basename((string) $uploadedFile['name']);
                     $formattedFileName = $this->getFormattedFileName($fileName);
 
+                    /**
+                     * Garde partagée du service : allow-list sans type exécutable/actif + MIME
+                     * finfo croisé avec l'extension, pour les images ET les fichiers (via le
+                     * gate $isImgTypeOk).
+                     */
+                    if (!empty($uploadedFile['tmp_name'])) {
+                        $validatedUploadExt = $this->getDocSvc()->validatedExtension(
+                            $fileName,
+                            $postValues['docType'] == 'image' ? 'image' : 'file',
+                            (string) $uploadedFile['tmp_name']
+                        );
+                        if ($validatedUploadExt === null) {
+                            $isImgTypeOk = false;
+                            $textMessage = $this->getTool()->getTranslation(
+                                $postValues['docType'] == 'image'
+                                    ? 'tr_meliscommerce_documents_upload_image_fileIsImageFalseType'
+                                    : 'tr_meliscommerce_documents_upload_fail_file'
+                            );
+                        }
+                    }
+
 
                     $size = new Size(array(
                         'min'=> $minSize,

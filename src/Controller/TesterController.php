@@ -16,6 +16,28 @@ use MelisCore\Controller\MelisAbstractActionController;
 
 class TesterController extends MelisAbstractActionController
 {
+    /**
+     * Harnais de debug sans clé d'outil (MELIS_KEY) : une seule garde couvre toutes les
+     * actions, admin plateforme uniquement.
+     */
+    public function onDispatch(\Laminas\Mvc\MvcEvent $e)
+    {
+        try {
+            $identity = $this->getServiceManager()->get('MelisCoreAuth')->getIdentity();
+        } catch (\Throwable $ex) {
+            $identity = null;
+        }
+        if (empty($identity) || empty($identity->usr_admin)) {
+            $response = $e->getResponse();
+            $response->setStatusCode(403);
+            $response->setContent('Forbidden');
+            $e->setResult($response);
+            return $response;
+        }
+
+        return parent::onDispatch($e);
+    }
+
     public function displayTestAction()
     {
         $request = $this->getRequest();
